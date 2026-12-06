@@ -160,6 +160,14 @@ final class History {
     // ---------- comparing ----------
 
     /**
+     * The runs made with the same stale window. A run with another window is no basis for "what
+     * changed": a repo idle for 8 months is stale at 6 months and active at 12, though nothing happened.
+     */
+    static List<Run> sameWindow(List<Run> runs, int months) {
+        return runs.stream().filter(r -> r.months() == months).toList();
+    }
+
+    /**
      * Compares a repo's entry now with the runs before it (newest first). An error is compared with
      * the last result of any kind; stale/active is compared with the last result that was not an error,
      * so a one-off network failure in between does not hide or invent a change.

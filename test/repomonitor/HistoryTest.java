@@ -64,6 +64,14 @@ class HistoryTest {
     }
 
     @Test
+    void aRunWithAnotherWindowIsNotCompared() {
+        History.Run at12 = new History.Run(T0.plusWeeks(2), 12, List.of(e("a/b", "active")));
+        List<History.Run> earlier = History.sameWindow(List.of(at12, run(1, e("a/b", "stale"))), 6);
+        assertEquals(NONE, History.change(e("a/b", "stale"), earlier), "not 'newly stale' after a 12-month run");
+        assertEquals(FIRST_CHECK, History.change(e("a/b", "stale"), History.sameWindow(List.of(at12), 6)));
+    }
+
+    @Test
     void whatCountsAsWorse() {
         assertTrue(History.worse(NEWLY_STALE, e("a/b", "stale")));
         assertTrue(History.worse(NEW_ERROR, e("a/b", "error")));

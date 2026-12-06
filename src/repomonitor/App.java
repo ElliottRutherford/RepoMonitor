@@ -654,7 +654,7 @@ public class App extends Application {
         runs = new ArrayList<>(history.load());
         if (runs.isEmpty()) return;
         History.Run last = runs.get(0);
-        List<History.Run> earlier = runs.subList(1, runs.size());
+        List<History.Run> earlier = History.sameWindow(runs.subList(1, runs.size()), last.months());
         for (History.Entry e : last.entries()) {
             Row r = new Row(e, last.checkedAt());
             r.change.set(History.change(e, earlier).label);
@@ -846,7 +846,8 @@ public class App extends Application {
 
     /** Runs the Checker on a background thread and pushes each result to the table via runLater. */
     private Task<Checker.Report> checkTask(List<String> targets, Checker checker, int months) {
-        List<History.Run> earlier = List.copyOf(runs);   // compare against what was saved before this run
+        // compare against what was saved before this run, with the same window
+        List<History.Run> earlier = History.sameWindow(runs, months);
         OffsetDateTime startedAt = OffsetDateTime.now(ZoneOffset.UTC);
         return new Task<>() {
             @Override

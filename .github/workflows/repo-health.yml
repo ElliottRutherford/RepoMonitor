@@ -48,7 +48,9 @@ jobs:
       - name: Run health check
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # supplied by GitHub for this run, nothing to store
+          # The built-in token allows 1,000 API calls an hour (about 150 repos). A personal token saved as the
+          # REPO_HEALTH_TOKEN secret allows 5,000 and can read your other private repos.
+          GITHUB_TOKEN: ${{ secrets.REPO_HEALTH_TOKEN || secrets.GITHUB_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # optional: add this secret to get Claude's verdicts
           MONTHS: ${{ inputs.months || '6' }}
         run: |

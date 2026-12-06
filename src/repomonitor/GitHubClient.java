@@ -127,10 +127,10 @@ public class GitHubClient {
     }
 
     /** The rel="next" URL from a Link header, if it points back at the API. */
-    private static String nextPage(HttpResponse<String> res) {
+    private String nextPage(HttpResponse<String> res) {
         String link = res.headers().firstValue("link").orElse("");
         Matcher m = Pattern.compile("<([^>]+)>;\\s*rel=\"next\"").matcher(link);
-        return m.find() && m.group(1).startsWith(API + "/") ? m.group(1) : null;
+        return m.find() && m.group(1).startsWith(api + "/") ? m.group(1) : null;
     }
 
     // ---------- rate limit ----------
@@ -457,7 +457,7 @@ public class GitHubClient {
 
     /** Sends a GET to an API path (or a full API URL from a Link header) and checks the status. */
     private HttpResponse<String> sendOnce(String path) throws IOException, InterruptedException {
-        String url = path.startsWith("https://") ? path : api + path;
+        String url = path.startsWith("/") ? api + path : path;
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")

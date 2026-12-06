@@ -21,7 +21,8 @@ final class Checker {
 
     /** Repos checked at the same time. Low on purpose: GitHub also limits bursts of requests. */
     static final int PARALLEL = 4;
-    /** Default cap on repos per run: about 6 API calls each keeps 300 repos inside the 5,000/hour limit. */
+    /** Default cap on repos per run: about 6 API calls each keeps 300 repos inside the 5,000/hour limit of
+     * a personal token (the built-in GitHub Actions token allows only 1,000). */
     static final int DEFAULT_MAX = 300;
     /** Most API calls one repo can take: 6 for the check, up to 6 more to find active forks if it is stale. */
     private static final int CALLS_PER_REPO = 12;

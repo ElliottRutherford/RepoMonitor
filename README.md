@@ -173,6 +173,7 @@ with `--fail-on changes`: something got worse since the last run), `2` bad argum
 
 The history is passed from run to run as an artifact named `repo-health-history`, kept for 90 days.
 
-Note: the built-in token can read public repos anywhere, but private repos only in the repository
-the workflow runs in. For other private repos, store a personal token as an Actions secret instead
-and use it in place of `secrets.GITHUB_TOKEN`.
+Note: the built-in token allows only 1,000 GitHub API calls an hour, enough for about 150 repos, and
+reads private repos only in the repository the workflow runs in. For more repos, or other private
+repos, save a personal token as an Actions secret named `REPO_HEALTH_TOKEN`; the workflow uses it
+instead of the built-in token (5,000 calls an hour).

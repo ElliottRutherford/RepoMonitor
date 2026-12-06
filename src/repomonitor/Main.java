@@ -128,7 +128,7 @@ public class Main {
         boolean worse = false;
         if (historyDir != null) {
             History history = new History(historyDir);
-            List<History.Run> earlier = history.load();
+            List<History.Run> earlier = History.sameWindow(history.load(), months);
             for (History.Entry e : run.entries()) {
                 History.Change c = History.change(e, earlier);
                 changes.put(e.repo(), c);
@@ -148,7 +148,7 @@ public class Main {
 
     /** "Changes since the last run" section, printed first so it is what people read. */
     private static void printChanges(History.Run run, Map<String, History.Change> changes, List<History.Run> earlier) {
-        System.out.println(earlier.isEmpty() ? "No earlier runs saved: this run is the baseline."
+        System.out.println(earlier.isEmpty() ? "No earlier runs saved with --months " + run.months() + ": this run is the baseline."
                 : "Changes since earlier runs (last one " + earlier.get(0).checkedAt().toLocalDate() + "):");
         if (earlier.isEmpty()) {
             System.out.println();
