@@ -81,6 +81,18 @@ public class ModelSummarizer implements AutoCloseable {
                 + "or run `ant auth login` (if you already did, the sign-in may have expired: run it again)";
     }
 
+    /**
+     * A problem with the Anthropic sign-in or account (no credentials, rejected key, no access to the
+     * model, no credit). Every other request in the run would fail the same way, so callers stop asking.
+     */
+    public static final class AccountException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        AccountException(String message) {
+            super(message);
+        }
+    }
+
     public String summarize(RepoHealth h) throws IOException, InterruptedException {
         MessageCreateParams params = MessageCreateParams.builder()
                 .model(MODEL)
@@ -98,17 +110,19 @@ public class ModelSummarizer implements AutoCloseable {
         try {
             reply = client().beta().messages().create(params);   // the SDK retries 429/5xx twice by itself
         } catch (NoCredentialsException | CredentialResolutionException e) {
-            throw new IOException("no Anthropic credentials: paste an API key, set ANTHROPIC_API_KEY, "
-                    + "or run `ant auth login`");
+            throw new AccountException(unauthorizedMessage(apiKey, System.getenv("ANTHROPIC_API_KEY")));
         } catch (UnauthorizedException e) {
-            throw new IOException(unauthorizedMessage(apiKey, System.getenv("ANTHROPIC_API_KEY")));
+            throw new AccountException(unauthorizedMessage(apiKey, System.getenv("ANTHROPIC_API_KEY")));
         } catch (PermissionDeniedException e) {
-            throw new IOException("this Anthropic key is not allowed to use " + MODEL);
+            throw new AccountException("this Anthropic key is not allowed to use " + MODEL);
         } catch (RateLimitException e) {
             throw new IOException("Claude rate limit reached; try again in a little while");
         } catch (OverloadedException e) {
             throw new IOException("Claude is overloaded right now; try again shortly");
         } catch (AnthropicServiceException e) {
+            if (String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT).contains("credit balance")) {
+                throw new AccountException("the Anthropic account is out of credit; add credit in the Claude Console");
+            }
             throw new IOException("Claude API error: " + shorten(e.getMessage()));
         } catch (AnthropicIoException e) {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException("cancelled");

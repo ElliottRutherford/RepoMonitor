@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Runs a whole check, shared by the command line and the desktop app: expands owner/* targets into
@@ -32,8 +33,11 @@ final class Checker {
         boolean stale() { return health != null && health.stale(); }
     }
 
-    /** The whole run. notChecked counts repos dropped by the max cap. */
-    record Report(List<Result> results, int notChecked) {
+    /**
+     * The whole run. notChecked counts repos dropped by the max cap. claudeProblem is set when Claude
+     * was skipped part-way because of the Anthropic sign-in or account, else null.
+     */
+    record Report(List<Result> results, int notChecked, String claudeProblem) {
         long stale() { return results.stream().filter(Result::stale).count(); }
         long errors() { return results.stream().filter(r -> r.health() == null).count(); }
     }
@@ -57,12 +61,21 @@ final class Checker {
 
     /** Claude requests in flight at once. */
     private static final int MODEL_PARALLEL = 2;
+    /** Set on the first sign-in or account failure; later stale repos are not sent to Claude. */
+    private final AtomicReference<String> claudeProblem = new AtomicReference<>();
 
     /** anthropicKey may be null/blank: the SDK then uses ANTHROPIC_API_KEY or an `ant auth login` sign-in. */
     Checker(String githubToken, String anthropicKey, int months, boolean useAi, boolean lookForActiveForks,
             boolean includeForks, boolean includeArchived, int max) {
-        this.github = new GitHubClient(githubToken);
-        this.model = useAi ? new ModelSummarizer(anthropicKey) : null;
+        this(new GitHubClient(githubToken), useAi ? new ModelSummarizer(anthropicKey) : null, months,
+                lookForActiveForks, includeForks, includeArchived, max);
+    }
+
+    /** For tests: a GitHub client and Claude client of the caller's choosing (model null = no AI). */
+    Checker(GitHubClient github, ModelSummarizer model, int months, boolean lookForActiveForks,
+            boolean includeForks, boolean includeArchived, int max) {
+        this.github = github;
+        this.model = model;
         this.lookForActiveForks = lookForActiveForks;
         this.months = months;
         this.includeForks = includeForks;
@@ -72,6 +85,7 @@ final class Checker {
 
     /** targets are normalized: "owner/name" or "owner/*". Throws InterruptedException when cancelled. */
     Report run(List<String> targets, Listener listener) throws InterruptedException {
+        github.onNotice(listener::message);
         List<Result> results = new ArrayList<>();
         Set<String> repos = new LinkedHashSet<>();
         for (String t : targets) {
@@ -125,7 +139,7 @@ final class Checker {
             pool.shutdownNow();   // on cancel, interrupts requests still running
             if (model != null) model.close();
         }
-        return new Report(results, notChecked);
+        return new Report(results, notChecked, claudeProblem.get());
     }
 
     private Result checkOne(String repo, Listener listener, Semaphore modelTurn, AtomicInteger done, int total)
@@ -151,6 +165,12 @@ final class Checker {
         if (model != null && result.stale()) {
             modelTurn.acquire();
             try {
+                String problem = claudeProblem.get();
+                if (problem != null) {   // known not to work this run: don't pay for, or wait on, a failure
+                    result = new Result(repo, result.health(), null, "Claude was not asked: " + problem, "");
+                    listener.assessed(result);
+                    return result;
+                }
                 listener.askingModel(repo);
                 String summary;
                 String verdict;
@@ -159,6 +179,12 @@ final class Checker {
                     verdict = ModelSummarizer.verdictOf(summary);
                 } catch (InterruptedException e) {
                     throw e;
+                } catch (ModelSummarizer.AccountException e) {
+                    summary = "Summary unavailable: " + e.getMessage();
+                    verdict = "unavailable";
+                    if (claudeProblem.compareAndSet(null, e.getMessage())) {
+                        listener.message("Claude skipped for the rest of this check: " + e.getMessage());
+                    }
                 } catch (Exception e) {
                     summary = "Summary unavailable: " + e.getMessage();
                     verdict = "unavailable";

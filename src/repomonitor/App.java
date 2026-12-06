@@ -799,7 +799,8 @@ public class App extends Application {
                         + " stale (no upkeep by a person in " + months + "+ months)"
                         + (errors > 0 ? ", " + errors + " could not be checked" : "")
                         + (report.notChecked() > 0 ? ", " + report.notChecked() + " more not checked (limit "
-                           + Checker.DEFAULT_MAX + " per run)" : "") + ".");
+                           + Checker.DEFAULT_MAX + " per run)" : "") + "."
+                        + (report.claudeProblem() == null ? "" : " Claude was skipped: " + report.claudeProblem() + "."));
                 updateProgress(1, 1);
                 return report;
             }

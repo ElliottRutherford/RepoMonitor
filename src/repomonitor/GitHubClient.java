@@ -34,8 +34,16 @@ public class GitHubClient {
             .build();
     private final String token;
 
+    private final String api;   // https://api.github.com, or a local fake server in tests
+
     public GitHubClient(String token) {
+        this(token, API);
+    }
+
+    /** For tests: talk to a fake GitHub at apiBase (for example http://localhost:1234). */
+    GitHubClient(String token, String apiBase) {
         this.token = token;
+        this.api = apiBase;
     }
 
     /**
@@ -138,8 +146,13 @@ public class GitHubClient {
 
     /** Local time when the hourly limit resets, e.g. "14:05". */
     public String rateResetTime() {
-        return java.time.Instant.ofEpochSecond(rateReset).atZone(java.time.ZoneId.systemDefault())
-                .toLocalTime().withSecond(0).withNano(0).toString();
+        return clockTime(Long.toString(rateReset));
+    }
+
+    /** Epoch seconds as a local "HH:MM". */
+    private static String clockTime(String epochSeconds) {
+        return java.time.Instant.ofEpochSecond(Math.max(0, parseLong(epochSeconds)))
+                .atZone(java.time.ZoneId.systemDefault()).toLocalTime().withSecond(0).withNano(0).toString();
     }
 
     /** Fetches the repo's activity signals; RepoHealth applies the staleness rule to them. */
@@ -364,9 +377,87 @@ public class GitHubClient {
         return Json.parse(send(path).body());
     }
 
-    /** Sends a GET to an API path (or a full API URL from a Link header) and checks the status. */
+    /** Retries after a rate-limit answer before giving up on a request. */
+    static final int MAX_RETRIES = 2;
+    /** Longest wait for one retry. Longer than this (the hourly limit used up) is reported, not waited out. */
+    static final long MAX_WAIT_SECONDS = 120;
+
+    /** Until when every request waits (epoch millis), so parallel checks back off together. */
+    private volatile long pausedUntil;
+    private volatile java.util.function.Consumer<String> notices = text -> {};
+
+    /** Receives messages such as "GitHub asked to slow down; waiting 60 s". Called from worker threads. */
+    public void onNotice(java.util.function.Consumer<String> listener) {
+        this.notices = listener == null ? text -> {} : listener;
+    }
+
+    /**
+     * How long to wait before retrying a request GitHub refused, following GitHub's guidance: obey
+     * retry-after; if the hourly allowance is used up, wait for its reset; otherwise wait a minute,
+     * doubling each time. Returns -1 when the request should not be retried (not a rate limit, too
+     * many retries, or a wait longer than MAX_WAIT_SECONDS).
+     *
+     * @param retryAfter the retry-after header, or null; remaining/reset likewise (x-ratelimit-*)
+     */
+    static long retryDelaySeconds(int code, String message, String retryAfter, String remaining, String reset,
+                                  int attempt, long nowEpochSeconds) {
+        boolean limited = code == 429
+                || code == 403 && ("0".equals(remaining) || message.toLowerCase(Locale.ROOT).contains("rate limit"));
+        if (!limited || attempt >= MAX_RETRIES) return -1;
+        long wait;
+        if (retryAfter != null && parseLong(retryAfter) >= 0) {
+            wait = parseLong(retryAfter);
+        } else if ("0".equals(remaining) && reset != null && parseLong(reset) > 0) {
+            wait = parseLong(reset) - nowEpochSeconds + 1;
+        } else {
+            wait = 60L << attempt;   // 60 s, then 120 s
+        }
+        wait = Math.max(1, wait);
+        return wait > MAX_WAIT_SECONDS ? -1 : wait;
+    }
+
+    /** Sends a GET, waiting and retrying when GitHub asks the client to slow down. */
     private HttpResponse<String> send(String path) throws IOException, InterruptedException {
-        String url = path.startsWith("https://") ? path : API + path;
+        for (int attempt = 0; ; attempt++) {
+            long pause = pausedUntil - System.currentTimeMillis();
+            if (pause > 0) Thread.sleep(pause);   // another check hit the limit: wait with it
+            try {
+                return sendOnce(path);
+            } catch (RateLimitedException e) {
+                long wait = retryDelaySeconds(e.status, e.apiMessage, e.retryAfter, e.remaining, e.reset, attempt,
+                        System.currentTimeMillis() / 1000);
+                if (wait < 0) throw e;
+                synchronized (this) {
+                    long until = System.currentTimeMillis() + wait * 1000;
+                    if (until > pausedUntil) {
+                        pausedUntil = until;
+                        notices.accept("GitHub asked to slow down; waiting " + wait + " s before continuing...");
+                    }
+                }
+            }
+        }
+    }
+
+    /** A rate-limit refusal, with what is needed to decide whether and when to retry. */
+    private static final class RateLimitedException extends GitHubException {
+        private static final long serialVersionUID = 1L;
+        final transient String apiMessage;
+        final transient String retryAfter;
+        final transient String remaining;
+        final transient String reset;
+
+        RateLimitedException(int status, String message, String apiMessage, HttpResponse<String> res) {
+            super(status, message);
+            this.apiMessage = apiMessage;
+            this.retryAfter = res.headers().firstValue("retry-after").orElse(null);
+            this.remaining = res.headers().firstValue("x-ratelimit-remaining").orElse(null);
+            this.reset = res.headers().firstValue("x-ratelimit-reset").orElse(null);
+        }
+    }
+
+    /** Sends a GET to an API path (or a full API URL from a Link header) and checks the status. */
+    private HttpResponse<String> sendOnce(String path) throws IOException, InterruptedException {
+        String url = path.startsWith("https://") ? path : api + path;
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
@@ -382,9 +473,25 @@ public class GitHubClient {
         });
         int code = res.statusCode();
         if (code / 100 != 2) {
-            throw new GitHubException(code, explain(code, res));
+            String apiMessage = apiMessage(res);
+            String message = explain(code, res, apiMessage);
+            if (rateLimited(code, res, apiMessage)) throw new RateLimitedException(code, message, apiMessage, res);
+            throw new GitHubException(code, message);
         }
         return res;
+    }
+
+    private static boolean rateLimited(int code, HttpResponse<String> res, String apiMessage) {
+        boolean noneLeft = res.headers().firstValue("x-ratelimit-remaining").map("0"::equals).orElse(false);
+        return code == 429 || code == 403 && (noneLeft || apiMessage.toLowerCase(Locale.ROOT).contains("rate limit"));
+    }
+
+    private static String apiMessage(HttpResponse<String> res) {
+        try {
+            return Json.str(Json.parse(res.body()), "message");
+        } catch (RuntimeException e) {
+            return "";   // body was not JSON
+        }
     }
 
     private static long parseLong(String s) {
@@ -396,18 +503,14 @@ public class GitHubClient {
     }
 
     /** A message a person can act on, instead of a bare status code. */
-    private static String explain(int code, HttpResponse<String> res) {
-        String apiMessage = "";
-        try {
-            apiMessage = Json.str(Json.parse(res.body()), "message");
-        } catch (RuntimeException ignored) {
-            // body was not JSON
-        }
-        boolean rateLimited = res.headers().firstValue("x-ratelimit-remaining").map("0"::equals).orElse(false)
-                || code == 429 || apiMessage.toLowerCase().contains("rate limit");
+    private static String explain(int code, HttpResponse<String> res, String apiMessage) {
+        boolean hourlyUsedUp = res.headers().firstValue("x-ratelimit-remaining").map("0"::equals).orElse(false);
         String hint;
         if (code == 401) hint = "the token was rejected (expired, revoked, or mistyped)";
-        else if (rateLimited) hint = "GitHub rate limit reached; wait a while and try again";
+        else if (hourlyUsedUp) hint = "the hourly GitHub API limit is used up; it resets at "
+                + res.headers().firstValue("x-ratelimit-reset").map(GitHubClient::clockTime).orElse("the top of the hour");
+        else if (rateLimited(code, res, apiMessage)) hint = "GitHub kept asking to slow down, even after waiting; "
+                + "try again in a few minutes";
         else if (code == 403) hint = "the token is not allowed to read this repository";
         else if (code == 404) hint = "repository not found, or the token cannot see it (private repos need access)";
         else if (code / 100 == 5) hint = "GitHub had a server error; try again shortly";

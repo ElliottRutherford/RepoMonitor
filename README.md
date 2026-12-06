@@ -62,6 +62,10 @@ Signing in, in order of preference:
 
 Untick "Ask Claude" in the app, or pass `--no-ai`, to skip it entirely.
 
+If the sign-in fails (no key, a rejected key, no access to the model, or no credit left), the app stops
+asking Claude for the rest of that check instead of failing the same way for every stale repo. The final
+status line, or the end of the command-line report, says why.
+
 ## The desktop app
 - Enter repos on the left (or **Load from file…**, e.g. `repos.txt`), paste a token, and click
   **Check repositories** (or press Ctrl+Enter). **Cancel** stops a long run.
@@ -141,6 +145,9 @@ the boxes in the app or pass `--include-forks` / `--include-archived`.
   looking for forks), so a run is capped at 300 repos
   (`--max N` to change it) to stay inside the 5,000 calls/hour a token gets. If the hourly limit runs low
   anyway, the remaining repos are reported as skipped with the time the limit resets.
+- When GitHub asks the app to slow down (a 429, or its "secondary rate limit" for bursts of requests),
+  every check pauses together for the time GitHub gives, or a minute (then two) if it gives none, and
+  retries up to twice. The status bar says so while it waits.
 - Claude is asked only about **stale** repos, two at a time: a verdict on an active repo adds little,
   and it keeps the cost down.
 

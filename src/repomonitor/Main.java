@@ -117,7 +117,7 @@ public class Main {
                 @Override public void checked(Checker.Result r, int done, int total) {
                     if (done % 10 == 0 || done == total) System.err.println("  " + done + " of " + total + " checked");
                 }
-                @Override public void askingModel(String repo) { System.err.println("  asking the model about " + repo); }
+                @Override public void askingModel(String repo) { System.err.println("  asking Claude about " + repo); }
             });
         } catch (InterruptedException e) {
             System.exit(130);
@@ -227,6 +227,9 @@ public class Main {
         if (report.notChecked() > 0) {
             System.out.printf("%d more repositories were not checked because of --max; raise it to check them.%n",
                     report.notChecked());
+        }
+        if (report.claudeProblem() != null) {
+            System.out.println("Claude was skipped after the first failure: " + report.claudeProblem() + ".");
         }
     }
 
