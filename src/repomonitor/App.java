@@ -256,11 +256,8 @@ public class App extends Application {
         CheckBox archivedBox = new CheckBox("owner/* scans: include archived repos");
         archivedBox.setTooltip(tip("When you check a whole user or organization with owner/*, also check "
                 + "repositories the owner archived (made read-only). Off: they are skipped."));
-        Hyperlink clearHistory = smallLink("Clear history\u2026");
-        clearHistory.setOnAction(e -> clearHistory());
-        clearHistory.setTooltip(tip("Deletes every saved check. The Change column starts over from the next check."));
-        VBox historyRow = new VBox(0, hint("The last " + History.KEEP + " checks are kept to show what changed."),
-                clearHistory);
+        Label historyRow = hint("The last " + History.KEEP + " checks are saved on this computer to show what "
+                + "changed. \"Clear history\u2026\" above the results deletes them.");
 
         Button run = new Button("Check repositories");
         run.getStyleClass().add("primary");
@@ -331,7 +328,12 @@ public class App extends Application {
         export.getStyleClass().add("secondary");
         export.setOnAction(e -> exportCsv());
         export.disableProperty().bind(javafx.beans.binding.Bindings.isEmpty(rows));
-        HBox toolbar = new HBox(8, search, staleOnly, changesOnly, spacer(), export);
+        Button clearButton = new Button("Clear history…");
+        clearButton.getStyleClass().add("secondary");
+        clearButton.setTooltip(tip("Deletes the saved checks from this computer and clears the results on screen. "
+                + "Your repository list, token and settings are kept. Asks before deleting."));
+        clearButton.setOnAction(e -> clearHistory());
+        HBox toolbar = new HBox(8, search, staleOnly, changesOnly, spacer(), clearButton, export);
         toolbar.setAlignment(Pos.CENTER_LEFT);
 
         // ---------- table ----------
@@ -681,22 +683,43 @@ public class App extends Application {
     }
 
     private void clearHistory() {
-        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
-                "This deletes the " + runs.size() + " saved checks in " + history.dir()
-                + ". The results on screen stay until the next check. This cannot be undone.");
+        if (running != null) {
+            status.setText("A check is running. Wait for it to finish, or click Cancel, then clear the history.");
+            return;
+        }
+        if (runs.isEmpty() && rows.isEmpty()) {
+            status.setText("There is no history to clear.");
+            return;
+        }
+        String what = runs.size() == 1 ? "the 1 saved check" : "the " + runs.size() + " saved checks";
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+        Label body = new Label("This deletes " + what + " from this computer and clears the results on screen. "
+                + "The Change column starts over with your next check.\n\n"
+                + "Your repository list, GitHub token, Anthropic key and settings are kept.\n\n"
+                + "This cannot be undone.");
+        body.setWrapText(true);
+        Label where = hint("Saved in " + history.dir());
+        VBox content = new VBox(10, body, where);
+        content.setPrefWidth(440);
+        confirm.getDialogPane().setContent(content);
+        confirm.getDialogPane().setMinHeight(Region.USE_PREF_SIZE);
         confirm.initOwner(stage);
-        confirm.setHeaderText("Clear the history of past checks?");
+        confirm.setTitle("Clear history");
+        confirm.setHeaderText("Delete all saved checks?");
+        confirm.getDialogPane().getStylesheets().add(Theme.stylesheet());
+        ((Button) confirm.getDialogPane().lookupButton(javafx.scene.control.ButtonType.OK)).setText("Delete history");
         confirm.showAndWait().filter(b -> b == javafx.scene.control.ButtonType.OK).ifPresent(b -> {
             try {
                 history.clear();
-                runs = new ArrayList<>();
-                rows.forEach(r -> r.change.set(""));
-                updateCounts();
-                showDetail(table.getSelectionModel().getSelectedItem());
-                status.setText("History cleared.");
             } catch (IOException ex) {
                 error("Could not clear history", ex.getMessage());
+                return;
             }
+            runs = new ArrayList<>();
+            rows.clear();   // the welcome checklist shows again, like a first start
+            updateCounts();
+            showDetail(null);
+            status.setText("History cleared. Click \"Check repositories\" to start a new one.");
         });
     }
 

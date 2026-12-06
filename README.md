@@ -96,7 +96,8 @@ that was not an error.
 - **Desktop app:** history lives in `~/.repo-health-monitor/history` (your user folder, not this
   project). It opens with the last results, shows a Change column, a "Changed since last check" card, a
   **Show changes only** filter, and a timeline per repo ("Stale Dec 6 · Active Nov 29 … (stale since Dec 6)").
-  **Clear history…** in the sidebar deletes it. Cancelled checks are not saved.
+  **Clear history…** above the results deletes it (after asking) and clears the table; the repository
+  list, keys and settings are kept. Cancelled checks are not saved.
 - **Command line:** pass `--history DIR` to save runs there and print a "Changes since earlier runs"
   section first. Add `--fail-on changes` to exit 1 only when something got worse (newly stale, new error,
   or a new repo that is stale or failing) instead of whenever any repo is stale.

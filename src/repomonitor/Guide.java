@@ -163,7 +163,8 @@ final class Guide {
                         + "• \"Show stale only\" hides active repositories and errors.\n"
                         + "• \"Show changes only\" shows what changed since the previous check.\n"
                         + "• \"Save as CSV…\" saves the rows currently shown, for Excel or another "
-                        + "spreadsheet."));
+                        + "spreadsheet.\n"
+                        + "• \"Clear history…\" deletes the saved checks and clears the table."));
     }
 
     private Node more() {
@@ -172,7 +173,10 @@ final class Guide {
                 text("Each finished check is saved (the last 30), in a folder in your user profile. "
                         + "That is how the Change column knows what changed. The app opens showing the last "
                         + "check; click \"Check repositories\" to refresh it. A cancelled check is not "
-                        + "saved. \"Clear history…\" deletes the saved checks."),
+                        + "saved."),
+                text("To start over, click \"Clear history…\" above the results (next to \"Save as CSV…\"). "
+                        + "After you confirm, it deletes the saved checks and clears the table. Your repository "
+                        + "list, token, key and settings are kept."),
                 title("Large checks"),
                 text("owner/* can expand to hundreds of repositories. A check covers at most 300 at a time, "
                         + "four at once. If GitHub asks the app to slow down, it pauses and retries by itself; "
