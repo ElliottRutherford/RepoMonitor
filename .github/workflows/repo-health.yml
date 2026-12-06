@@ -1,0 +1,74 @@
+name: Repo health check
+
+on:
+  schedule:
+    - cron: "0 13 * * 1"      # every Monday at 13:00 UTC
+  workflow_dispatch:           # lets you run it by hand from the Actions tab
+    inputs:
+      months:
+        description: "Stale if no upkeep by a person in this many months"
+        default: "6"
+
+permissions:
+  contents: read
+  actions: read                # lets the run download the history saved by an earlier run
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build and test
+        run: chmod +x gradlew && ./gradlew --no-daemon test installDist   # chmod: Windows commits drop the exec bit
+
+      # History travels between runs as an artifact (kept 90 days). Caches are not used because
+      # GitHub drops a cache unused for 7 days, which is exactly the gap between weekly runs.
+      - name: Fetch history from the last run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p history
+          ids=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow repo-health.yml --limit 20 \
+                  --json databaseId,status --jq '.[] | select(.status == "completed") | .databaseId')
+          for id in $ids; do
+            if gh run download "$id" --repo "$GITHUB_REPOSITORY" --name repo-health-history --dir history 2>/dev/null; then
+              echo "Loaded history from run $id ($(ls history | wc -l) saved checks)"
+              exit 0
+            fi
+          done
+          echo "No earlier history found; this run becomes the baseline."
+
+      - name: Run health check
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # supplied by GitHub for this run, nothing to store
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # optional: add this secret to get Claude's verdicts
+          MONTHS: ${{ inputs.months || '6' }}
+        run: |
+          set +e
+          set -f            # keep owner/* lines from repos.txt literal instead of matching files
+          REPOS=$(grep -v '^\s*#' repos.txt | grep -v '^\s*$' | xargs)
+          AI=""
+          if [ -z "$ANTHROPIC_API_KEY" ]; then unset ANTHROPIC_API_KEY; AI="--no-ai"; fi
+          java -cp "build/install/repo-health-monitor/lib/*" repomonitor.Main $REPOS --months "$MONTHS" --history history --fail-on changes $AI | tee report.txt
+          status=${PIPESTATUS[0]}
+          { echo '### Repo health report'; echo '```'; cat report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # 1 = a repo became stale or newly failed since the last run (or is new and stale/failing),
+          # which marks the run as failed so you get notified. Repos already known to be stale stay quiet.
+          exit $status
+
+      - name: Save history for the next run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: repo-health-history
+          path: history/
+          retention-days: 90
+          if-no-files-found: ignore

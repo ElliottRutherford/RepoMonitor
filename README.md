@@ -1,0 +1,165 @@
+# Repo Health Monitor
+
+Flags GitHub repos that nobody has looked after in N months (default 6) and asks Claude whether each
+stale one looks abandoned, finished, or slow-moving.
+
+## What counts as "stale"
+A repo is **active** if a person did any of these within the window:
+- a commit to the default branch
+- a release
+- a merged pull request opened by a person
+- a comment on an issue or PR by the owner, an org member, or a collaborator
+
+Bot activity (Dependabot, Renovate, GitHub Actions and other `[bot]` accounts) does not count, and
+neither do pushes to other branches, so a repo kept "alive" only by automated dependency bumps shows
+as stale. The app shows which signal was the most recent ("From" column) and lists every signal in
+the detail pane. The checks look at the last 100 commits, 100 recently updated closed PRs and 100
+recent comments, which is plenty for judging a months-long window.
+
+Needs JDK 21. Gradle (through the included wrapper) downloads JavaFX and the Anthropic Java SDK for you.
+
+## Where the GitHub token comes from (it is never in the source code)
+- **Desktop app:** paste it once and tick "Remember keys on this computer". It is saved with
+  `java.util.prefs.Preferences` in your OS user profile, not in this project. Untick the box and
+  run again to forget it. The `GITHUB_TOKEN` environment variable, if set, takes priority.
+  The app also remembers the last repo list and month setting.
+- **GitHub Actions:** the workflow gets a temporary built-in token for each run. Nothing to store.
+- A personal token needs only read access to the repos you check.
+- New to tokens? The app has a "How do I get a token?" link next to the token field with a short guide.
+  You can also go straight to https://github.com/settings/personal-access-tokens/new
+
+## Active forks of stale repos
+When a repo is stale, people have often carried on in a fork. For each stale repo the app looks at its
+100 most-starred forks and shows the best ones where work continues:
+
+- pushed to within the staleness window, after the fork was made (a fork nobody touched doesn't count);
+- not archived, with at least 3 stars (so personal copies and tutorial forks are left out);
+- with commits the original doesn't have. GitHub compares the top 5 with the original, and forks that
+  only mirror it are dropped. If GitHub can't compare them (huge or unrelated histories), the fork is
+  kept without a count.
+
+Best first: most stars, then most recent push. Up to 3 are listed. Example: for `request/request`
+(stale since 2020) it finds `postmanlabs/postman-request`, hundreds of commits ahead and still updated.
+
+The app shows the best fork in an **Active fork** column and as a link in the detail panel (right-click
+a row for **Open active fork**); all of them are listed in the report, which Claude also reads. The
+command line prints them under each stale repo. Forks are only looked up for stale repos, at 1 to 6 extra
+GitHub API calls each. Untick **Look for active forks of stale repos**, or pass `--no-fork-search`, to skip it.
+
+## Claude's assessment (optional)
+For each **stale** repo, Claude Opus 5.5 (`claude-opus-5-5`) reads the facts the app collected and
+answers ABANDONED, FINISHED or SLOW-MOVING with two or three sentences of reasons. Active repos are not
+sent. It runs with low effort to keep it quick and cheap. Server-side fallbacks are turned on: if Claude's
+safety checks decline a request, Anthropic reruns it on another model instead of returning nothing. Busy or
+rate-limited moments are retried twice by the SDK. Calls are billed to your Anthropic account.
+
+Signing in, in order of preference:
+- **Your own computer:** run `ant auth login` once (a Claude Console account; no key to copy).
+- **Or** set the `ANTHROPIC_API_KEY` environment variable, or paste a key into the field under
+  "Ask Claude about stale repos" in the app (saved only if "Remember keys" is ticked).
+- **GitHub Actions:** add a repository secret named `ANTHROPIC_API_KEY`. Without it the workflow runs
+  with `--no-ai`.
+
+Untick "Ask Claude" in the app, or pass `--no-ai`, to skip it entirely.
+
+## The desktop app
+- Enter repos on the left (or **Load from file…**, e.g. `repos.txt`), paste a token, and click
+  **Check repositories** (or press Ctrl+Enter). **Cancel** stops a long run.
+- Cards at the top count active, stale and failed repos. Filter the table by name or show only stale repos.
+- Status and AI verdict are color-coded. Click a row for the full report; double-click it (or right-click)
+  to open it on GitHub or copy its name or report.
+- **Export CSV…** saves the rows currently shown.
+- The app remembers past checks (see below) and opens showing the last results.
+
+## Remembering past runs
+Every finished check is saved, so each repo is compared with the last time it was checked:
+
+| Change | Meaning |
+|---|---|
+| **Newly stale** | was active, now stale |
+| **Recovered** | was stale, now active |
+| **New error** | could be checked before, now cannot |
+| **New** | first time this repo was checked |
+
+A one-off error in between does not count as a change: stale/active is compared with the last result
+that was not an error.
+
+- **Desktop app:** history lives in `~/.repo-health-monitor/history` (your user folder, not this
+  project). It opens with the last results, shows a Change column, a "Changed since last check" card, a
+  **Changes only** filter, and a timeline per repo ("Stale Dec 6 · Active Nov 29 … (stale since Dec 6)").
+  **Clear history…** in the sidebar deletes it. Cancelled checks are not saved.
+- **Command line:** pass `--history DIR` to save runs there and print a "Changes since earlier runs"
+  section first. Add `--fail-on changes` to exit 1 only when something got worse (newly stale, new error,
+  or a new repo that is stale or failing) instead of whenever any repo is stale.
+- Only the last 30 runs are kept. Changing the month window between runs can itself turn repos stale or
+  active, and that shows up as a change.
+
+## Start the app without Gradle or a JDK
+Build a self-contained copy once:
+
+    ./gradlew packageApp
+
+This makes `build/app/Repo Health Monitor/` with `Repo Health Monitor.exe` (on Windows) and its own copy
+of Java and JavaFX inside, about 150 MB. Double-click the `.exe` to start it; pin it to the taskbar or
+Start menu like any program. Nothing else has to be installed, and `JAVA_HOME` doesn't matter. The folder
+can be moved anywhere, as long as it stays together. `./gradlew packageZip` puts it in
+`build/distributions/repo-health-monitor-app.zip` (about 85 MB) to copy to another computer with the same OS.
+
+Saved settings, keys and history are stored in your user profile, not in that folder, so a rebuilt copy
+picks them up. jpackage can also make a `.msi` installer with Start-menu entries, but on Windows that needs
+the WiX Toolset installed, which this build doesn't assume.
+
+## Build and run from source
+From this folder (on Windows use `gradlew` instead of `./gradlew`). `JAVA_HOME` must point to a JDK 21.
+
+    ./gradlew run              # the desktop app
+    ./gradlew test             # the unit tests
+    ./gradlew installDist      # puts the app and its libraries in build/install/repo-health-monitor
+
+## Command-line version
+
+    export GITHUB_TOKEN=...
+    ./gradlew check-repos --args="owner/repo other/repo --months 6"
+    ./gradlew check-repos --args="owner/repo --no-ai"
+    ./gradlew check-repos --args="my-org/* --include-archived"
+    ./gradlew check-repos --args="my-org/* --history ./history --fail-on changes"
+    ./gradlew check-repos --args="--help"
+
+After `installDist` you can also skip Gradle (keep the quotes: the `*` is Java's classpath wildcard):
+
+    java -cp "build/install/repo-health-monitor/lib/*" repomonitor.Main owner/repo
+
+Repos can be written as `owner/name`, a `https://github.com/owner/name` URL, or with a trailing `.git`;
+duplicates are checked once. The output lists every repo on one line, then details for the stale ones.
+
+## Checking a whole organization or user
+Write `owner/*` (or `https://github.com/owner`) to check every repository of that user or organization,
+private ones included if the token can see them. Forks and archived repos are skipped unless you tick
+the boxes in the app or pass `--include-forks` / `--include-archived`.
+
+- Four repos are checked at a time. Each takes about 6 GitHub API calls (up to 12 for a stale repo when
+  looking for forks), so a run is capped at 300 repos
+  (`--max N` to change it) to stay inside the 5,000 calls/hour a token gets. If the hourly limit runs low
+  anyway, the remaining repos are reported as skipped with the time the limit resets.
+- Claude is asked only about **stale** repos, two at a time: a verdict on an active repo adds little,
+  and it keeps the cost down.
+
+Exit codes: `0` all good, `1` something to look at (by default: any repo stale or could not be checked;
+with `--fail-on changes`: something got worse since the last run), `2` bad arguments or no token.
+
+## Scheduled run with GitHub Actions
+1. Put this project in a GitHub repository (keep `.github/workflows/repo-health.yml` and `repos.txt`).
+2. List the repos to watch in `repos.txt`.
+3. Optional: add an `ANTHROPIC_API_KEY` repository secret for Claude's verdicts.
+4. The workflow builds and tests the project, then runs every Monday and can be started by hand from the Actions tab.
+   The report appears in the run's summary, starting with what changed since the last run.
+5. The run is marked failed (so GitHub emails you) only when something got worse: a repo became stale,
+   newly failed (for example a typo in `repos.txt` or a private repo the token cannot see), or is new
+   and stale or failing. Repos already known to be stale stay quiet, so a failed run always means news.
+   The first run has no history, so it fails if anything is stale or failing; that is the baseline.
+
+The history is passed from run to run as an artifact named `repo-health-history`, kept for 90 days.
+
+Note: the built-in token can read public repos anywhere, but private repos only in the repository
+the workflow runs in. For other private repos, store a personal token as an Actions secret instead
+and use it in place of `secrets.GITHUB_TOKEN`.

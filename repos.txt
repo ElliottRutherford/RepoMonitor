@@ -1,0 +1,3 @@
+# One repository per line as owner/name, or owner/* for every repository of a user or organization
+# (forks and archived repos are skipped). Lines starting with # are ignored.
+octocat/Hello-World

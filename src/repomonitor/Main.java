@@ -1,0 +1,259 @@
+package repomonitor;
+
+import java.nio.file.Path;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Command-line version (no JavaFX needed at runtime), handy for a scheduled GitHub Action.
+ *
+ *   ./gradlew check-repos --args="owner/repo my-org/* --months 6 [--no-ai]"
+ *
+ * Reads the token from the GITHUB_TOKEN environment variable.
+ * Exit code: 0 = all good, 1 = something to look at (see --fail-on), 2 = bad usage.
+ */
+public class Main {
+
+    private static final String USAGE = """
+            Usage: repomonitor.Main <target>... [options]
+
+            Targets:
+              owner/name          one repository (a github.com URL works too)
+              owner/*             every repository of a user or organization
+                                  (quote it in a shell: 'my-org/*')
+
+            Options:
+              --months N          stale if no upkeep by a person in N months (1-120, default 6)
+              --no-ai             skip Claude's assessment of stale repos
+              --no-fork-search    don't look for active forks of stale repos
+              --include-forks     with owner/*, also check forks
+              --include-archived  with owner/*, also check archived repos
+              --max N             check at most N repos per run (default %d)
+              --history DIR       save this run in DIR and report what changed since earlier runs
+                                  (keeps the last %d runs)
+              --fail-on any       exit 1 if any repo is stale or could not be checked (default)
+              --fail-on changes   exit 1 only if a repo became stale, newly failed, or is new and
+                                  stale or failing (needs --history)
+              --help              show this message
+
+            Needs a GitHub token in the GITHUB_TOKEN environment variable. Claude's assessment needs an
+            Anthropic sign-in (`ant auth login`) or an ANTHROPIC_API_KEY environment variable.
+            Exit code: 0 = all good, 1 = something to look at (see --fail-on), 2 = bad usage."""
+            .formatted(Checker.DEFAULT_MAX, History.KEEP);
+
+    public static void main(String[] args) {
+        Set<String> targets = new LinkedHashSet<>();   // keeps order, drops duplicates
+        int months = 6;
+        int max = Checker.DEFAULT_MAX;
+        boolean useAi = true;
+        boolean findForks = true;
+        boolean forks = false;
+        boolean archived = false;
+        Path historyDir = null;
+        boolean failOnChanges = false;
+        for (int i = 0; i < args.length; i++) {
+            switch (args[i]) {
+                case "--help", "-h" -> {
+                    System.out.println(USAGE);
+                    System.exit(0);
+                }
+                case "--months" -> {
+                    if (i + 1 >= args.length) usageError("--months needs a number.");
+                    months = parseNumber("--months", args[++i], 1, 120);
+                }
+                case "--max" -> {
+                    if (i + 1 >= args.length) usageError("--max needs a number.");
+                    max = parseNumber("--max", args[++i], 1, 10_000);
+                }
+                case "--history" -> {
+                    if (i + 1 >= args.length) usageError("--history needs a folder.");
+                    historyDir = Path.of(args[++i]);
+                }
+                case "--fail-on" -> {
+                    if (i + 1 >= args.length) usageError("--fail-on needs \"any\" or \"changes\".");
+                    String mode = args[++i];
+                    if (!mode.equals("any") && !mode.equals("changes")) {
+                        usageError("--fail-on must be \"any\" or \"changes\", not \"" + mode + "\".");
+                    }
+                    failOnChanges = mode.equals("changes");
+                }
+                case "--no-ai" -> useAi = false;
+                case "--no-fork-search" -> findForks = false;
+                case "--include-forks" -> forks = true;
+                case "--include-archived" -> archived = true;
+                default -> {
+                    if (args[i].startsWith("--")) usageError("Unknown option " + args[i] + ".");
+                    try {
+                        targets.add(GitHubClient.normalizeTarget(args[i]));
+                    } catch (IllegalArgumentException e) {
+                        usageError(e.getMessage() + ".");
+                    }
+                }
+            }
+        }
+        if (targets.isEmpty()) usageError("Give at least one repo (owner/name) or owner/*.");
+        if (failOnChanges && historyDir == null) usageError("--fail-on changes needs --history DIR.");
+
+        String token = System.getenv("GITHUB_TOKEN");
+        if (token == null || token.isBlank()) {
+            System.err.println("Set the GITHUB_TOKEN environment variable first.");
+            System.exit(2);
+        }
+
+        // null: the SDK reads ANTHROPIC_API_KEY or an `ant auth login` sign-in by itself.
+        Checker checker = new Checker(token.strip(), null, months, useAi, findForks, forks, archived, max);
+        Checker.Report report;
+        try {
+            // Progress goes to stderr so stdout stays a clean report.
+            report = checker.run(new ArrayList<>(targets), new Checker.Listener() {
+                @Override public void message(String text) { System.err.println(text); }
+                @Override public void started(int total) { System.err.println("Checking " + total + " repositories..."); }
+                @Override public void checked(Checker.Result r, int done, int total) {
+                    if (done % 10 == 0 || done == total) System.err.println("  " + done + " of " + total + " checked");
+                }
+                @Override public void askingModel(String repo) { System.err.println("  asking the model about " + repo); }
+            });
+        } catch (InterruptedException e) {
+            System.exit(130);
+            return;
+        }
+        History.Run run = History.runOf(report, months, OffsetDateTime.now(ZoneOffset.UTC));
+        Map<String, History.Change> changes = new LinkedHashMap<>();
+        boolean worse = false;
+        if (historyDir != null) {
+            History history = new History(historyDir);
+            List<History.Run> earlier = history.load();
+            for (History.Entry e : run.entries()) {
+                History.Change c = History.change(e, earlier);
+                changes.put(e.repo(), c);
+                worse |= History.worse(c, e);
+            }
+            printChanges(run, changes, earlier);
+            try {
+                history.save(run);
+            } catch (java.io.IOException e) {
+                System.err.println("Could not save history in " + historyDir + ": " + e.getMessage());
+            }
+        }
+        print(report, months, changes);
+        boolean problem = failOnChanges ? worse : report.stale() > 0 || report.errors() > 0;
+        System.exit(problem ? 1 : 0);
+    }
+
+    /** "Changes since the last run" section, printed first so it is what people read. */
+    private static void printChanges(History.Run run, Map<String, History.Change> changes, List<History.Run> earlier) {
+        System.out.println(earlier.isEmpty() ? "No earlier runs saved: this run is the baseline."
+                : "Changes since earlier runs (last one " + earlier.get(0).checkedAt().toLocalDate() + "):");
+        if (earlier.isEmpty()) {
+            System.out.println();
+            return;
+        }
+        int shown = 0;
+        for (History.Entry e : run.entries()) {
+            History.Change c = changes.get(e.repo());
+            if (c == History.Change.NONE || c == History.Change.FIRST_CHECK && !e.stale() && !e.failed()) continue;
+            String what = switch (c) {
+                case FIRST_CHECK -> "NEW (" + e.status() + ")";
+                case NEWLY_STALE -> "NEWLY STALE";
+                case RECOVERED -> "RECOVERED";
+                case NEW_ERROR -> "NEW ERROR";
+                case NONE -> "";
+            };
+            System.out.printf("  %-14s %s%s%n", what, e.repo(), e.failed() ? "  " + e.error() : "");
+            shown++;
+        }
+        if (shown == 0) System.out.println("  nothing changed");
+        System.out.println();
+    }
+
+    /** One line per repo, then full details for the stale ones and the errors. */
+    private static void print(Checker.Report report, int months, Map<String, History.Change> changes) {
+        List<Checker.Result> results = report.results();
+        int width = results.stream().mapToInt(r -> r.repo().length()).max().orElse(10);
+        for (Checker.Result r : results) {
+            String label;
+            String rest;
+            if (r.health() == null) {
+                label = "ERROR ";
+                rest = r.error();
+            } else {
+                RepoHealth.Signal last = r.health().lastActivity();
+                label = r.stale() ? "STALE " : "active";
+                rest = "last upkeep " + last.at().toLocalDate() + " (" + r.health().daysSinceActivity()
+                        + " days, " + last.kind() + ")" + (r.health().archived() ? " [archived]" : "")
+                        + (r.verdict() == null ? "" : "  AI: " + r.verdict())
+                        + (r.health().activeForks() == null || r.health().activeForks().isEmpty() ? ""
+                           : "  fork: " + r.health().activeForks().get(0).fullName());
+            }
+            History.Change c = changes.getOrDefault(r.repo(), History.Change.NONE);
+            String mark = c == History.Change.NONE || c == History.Change.FIRST_CHECK ? "" : "  [" + c.label + "]";
+            System.out.printf("%s  %-" + width + "s  %s%s%n", label, r.repo(), rest, mark);
+        }
+
+        for (Checker.Result r : results) {
+            if (!r.stale()) continue;
+            RepoHealth h = r.health();
+            System.out.println();
+            System.out.println("=".repeat(60));
+            System.out.printf("%s  STALE (no upkeep by a person in %d+ months)%s%n",
+                    h.fullName(), months, h.archived() ? " [archived]" : "");
+            System.out.println("  Signals: " + signalSummary(h));
+            System.out.println("  Open issues + PRs: " + h.openIssueCount());
+            if (h.activeForks() != null) {
+                if (h.activeForks().isEmpty()) System.out.println("  Active forks: none found");
+                for (Fork f : h.activeForks()) {
+                    System.out.println("  Active fork: https://github.com/" + f.fullName() + "  (" + f.note() + ")");
+                }
+            }
+            if (r.summary() != null) {
+                System.out.println("  AI assessment:");
+                for (String line : r.summary().split("\n")) System.out.println("    " + line);
+            }
+        }
+
+        long stale = report.stale();
+        long errors = report.errors();
+        long checked = results.stream().filter(r -> r.health() != null).count();
+        System.out.println();
+        System.out.println("=".repeat(60));
+        System.out.printf("%d checked: %d stale, %d active, %d error(s).%n",
+                checked, stale, checked - stale, errors);
+        if (report.notChecked() > 0) {
+            System.out.printf("%d more repositories were not checked because of --max; raise it to check them.%n",
+                    report.notChecked());
+        }
+    }
+
+    /** e.g. "commit 2026-11-02, release 2026-08-01, merged PR none, maintainer comment 2026-11-20" */
+    private static String signalSummary(RepoHealth h) {
+        return "commit " + h.lastHumanCommit().map(c -> c.date().toLocalDate().toString()).orElse("none")
+                + ", release " + (h.latestRelease() == null ? "none" : h.latestRelease().toLocalDate())
+                + ", merged PR " + h.lastMergedPr().map(p -> p.mergedAt().toLocalDate().toString()).orElse("none")
+                + ", maintainer comment "
+                + h.lastMaintainerComment().map(c -> c.createdAt().toLocalDate().toString()).orElse("none");
+    }
+
+    private static int parseNumber(String option, String text, int min, int max) {
+        try {
+            int n = Integer.parseInt(text.strip());
+            if (n >= min && n <= max) return n;
+        } catch (NumberFormatException ignored) {
+            // fall through to the error below
+        }
+        usageError(option + " must be a whole number from " + min + " to " + max + ", not \"" + text + "\".");
+        return 0;   // not reached
+    }
+
+    private static void usageError(String message) {
+        System.err.println(message);
+        System.err.println();
+        System.err.println(USAGE);
+        System.exit(2);
+    }
+}
