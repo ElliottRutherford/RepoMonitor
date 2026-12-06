@@ -139,5 +139,34 @@ final class Theme {
             .progress-bar { -fx-pref-width: 160px; }
             .progress-bar > .bar { -fx-background-radius: 3; -fx-padding: 3; }
             .progress-bar > .track { -fx-background-radius: 3; }
+
+            /* ---------- sidebar steps and help ---------- */
+            .step-number {
+                -fx-background-color: #2563eb; -fx-text-fill: white; -fx-font-size: 10.5px; -fx-font-weight: bold;
+                -fx-background-radius: 9; -fx-min-width: 18; -fx-min-height: 18; -fx-alignment: center;
+            }
+            .step-number-optional { -fx-background-color: #9ca3af; }
+            .guide-button { -fx-font-size: 11.5px; -fx-padding: 3 10; }
+            .sidebar-scroll, .sidebar-scroll > .viewport { -fx-background-color: white; -fx-background-insets: 0; }
+            .sidebar-scroll { -fx-padding: 0; -fx-border-color: transparent -line transparent transparent; }
+
+            /* ---------- welcome panel (empty table) ---------- */
+            .welcome { -fx-padding: 24 32; -fx-max-width: 560; }
+            .welcome-title { -fx-font-size: 17px; -fx-font-weight: bold; -fx-text-fill: #111827; }
+            .welcome-text { -fx-text-fill: #374151; }
+            .welcome-step { -fx-font-size: 13px; -fx-text-fill: #111827; }
+            .welcome-done { -fx-text-fill: #15803d; }
+            .welcome-todo { -fx-text-fill: #9ca3af; }
+
+            /* ---------- guide window ---------- */
+            .guide-scroll, .guide-scroll > .viewport { -fx-background-color: white; }
+            .guide-title { -fx-font-size: 15px; -fx-font-weight: bold; -fx-text-fill: #111827; -fx-padding: 8 0 0 0; }
+            .guide-text { -fx-text-fill: #374151; -fx-line-spacing: 2; }
+            .guide-term { -fx-font-weight: bold; -fx-text-fill: #111827; }
+            .guide-step-title { -fx-font-weight: bold; -fx-text-fill: #111827; }
+            .guide-step-number {
+                -fx-background-color: #dbeafe; -fx-text-fill: #1e40af; -fx-font-weight: bold;
+                -fx-background-radius: 14; -fx-min-width: 28; -fx-min-height: 28; -fx-alignment: center;
+            }
             """;
 }

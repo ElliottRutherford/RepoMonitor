@@ -23,6 +23,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Spinner;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TableCell;
@@ -41,6 +42,7 @@ import javafx.scene.input.MouseButton;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
@@ -164,64 +166,99 @@ public class App extends Application {
 
     private Task<Checker.Report> running;
     private Label status;
+    private Guide guide;   // created in start(), once the app can open links
+
+    /** Filled in by "Try an example": a mix of active and stale repos, one with an active fork. */
+    private static final String EXAMPLE_REPOS = String.join("\n",
+            "psf/requests", "pallets/click", "request/request", "moment/moment", "octocat/Hello-World");
 
     @Override
     public void start(Stage stage) {
         this.stage = stage;
+        this.guide = new Guide(url -> getHostServices().showDocument(url), this::showTokenHelp);
 
         // ---------- sidebar: inputs ----------
         Label title = new Label("Repo Health Monitor");
         title.getStyleClass().add("app-title");
         Label subtitle = new Label("Find repos nobody is looking after.");
         subtitle.getStyleClass().add("app-subtitle");
+        Button guideButton = new Button("? Guide");
+        guideButton.getStyleClass().addAll("secondary", "guide-button");
+        guideButton.setTooltip(tip("Setup steps and what everything on screen means. Shortcut: F1."));
+        guideButton.setOnAction(e -> guide.show(stage, Guide.Topic.START));
+        HBox titleRow = new HBox(8, title, spacer(), guideButton);
+        titleRow.setAlignment(Pos.CENTER_LEFT);
 
         TextArea repoInput = new TextArea(PREFS.get(REPOS_KEY, ""));
         repoInput.setPromptText("owner/repo\nhttps://github.com/owner/repo\nmy-org/*   (every repo of an org or user)");
-        repoInput.setPrefRowCount(8);
+        repoInput.setPrefRowCount(7);
+        repoInput.setTooltip(tip("The repositories to check, one per line: owner/name (psf/requests), "
+                + "a github.com link, or owner/* for every repository of a user or organization."));
         repoInput.setWrapText(false);
         VBox.setVgrow(repoInput, Priority.ALWAYS);
         Hyperlink loadFile = smallLink("Load from file…");
         loadFile.setOnAction(e -> loadReposFromFile(repoInput));
-        HBox repoHeader = new HBox(section("REPOSITORIES"), spacer(), loadFile);
+        loadFile.setTooltip(tip("Add the repositories listed in a text file (one per line; lines starting "
+                + "with # are ignored), such as repos.txt from this project."));
+        HBox repoHeader = new HBox(stepHeader("1", "REPOSITORIES TO CHECK", false), spacer(), loadFile);
         repoHeader.setAlignment(Pos.BOTTOM_LEFT);
         Label repoHint = hint("One per line. Use owner/* to check every repository of a user or organization.");
 
         PasswordField tokenField = new PasswordField();
-        tokenField.setPromptText("Paste a GitHub token");
+        tokenField.setPromptText("Paste your GitHub token here");
+        tokenField.setTooltip(tip("Needed: lets the app read repositories through GitHub (5,000 requests an "
+                + "hour instead of 60). Read-only access is enough. Click \"How do I get one?\" for the steps."));
         String saved = PREFS.get(TOKEN_KEY, "");
         String env = System.getenv("GITHUB_TOKEN");
         tokenField.setText(env != null && !env.isBlank() ? env.strip() : saved);
         CheckBox rememberBox = new CheckBox("Remember keys on this computer");
         rememberBox.setSelected(!saved.isEmpty());
+        rememberBox.setTooltip(tip("Keeps the GitHub token and Anthropic key in your user profile on this "
+                + "computer, so you don't paste them again. Untick and run a check to forget them."));
         Hyperlink tokenHelp = smallLink("How do I get one?");
         tokenHelp.setOnAction(e -> showTokenHelp());
-        HBox tokenHeader = new HBox(section("GITHUB TOKEN"), spacer(), tokenHelp);
+        tokenHelp.setTooltip(tip("Step-by-step instructions for creating a free, read-only token."));
+        HBox tokenHeader = new HBox(stepHeader("2", "GITHUB TOKEN", false), spacer(), tokenHelp);
         tokenHeader.setAlignment(Pos.BOTTOM_LEFT);
 
         Spinner<Integer> months = new Spinner<>(1, 120, Math.max(1, Math.min(120, PREFS.getInt(MONTHS_KEY, 6))));
         months.setEditable(true);
         months.setPrefWidth(84);
+        months.setTooltip(tip("A repository is stale when no person has done any upkeep for this many months. "
+                + "6 suits most projects; use 12 or more for mature libraries that rarely change."));
         Label monthsUnit = new Label("months without upkeep");
         HBox monthsRow = new HBox(8, months, monthsUnit);
         monthsRow.setAlignment(Pos.CENTER_LEFT);
         Label monthsHint = hint("Upkeep = a commit, release, merged PR or maintainer reply by a person. "
                 + "Bot activity does not count.");
 
-        CheckBox aiBox = new CheckBox("Ask Claude about stale repos");
+        CheckBox aiBox = new CheckBox("Ask Claude to judge stale repos");
+        aiBox.setTooltip(tip("Optional. For each stale repo, Claude reads its activity and says whether it looks "
+                + "ABANDONED, FINISHED or SLOW-MOVING, and why. Needs an Anthropic account; each answer costs "
+                + "a little. Active repos are never sent."));
         aiBox.setSelected(PREFS.getBoolean(AI_KEY, true));
         PasswordField anthropicField = new PasswordField();
         anthropicField.setPromptText("Anthropic API key (optional)");
+        anthropicField.setTooltip(tip("Paste a key from the Claude Console, or leave this empty if you signed in "
+                + "with \"ant auth login\" or set ANTHROPIC_API_KEY. See Guide > Setup."));
         anthropicField.setText(PREFS.get(ANTHROPIC_KEY, ""));
         Label anthropicHint = hint("Leave empty to use your \"ant auth login\" sign-in or ANTHROPIC_API_KEY. "
                 + "Claude Opus 5.5, billed to your Anthropic account.");
         anthropicField.disableProperty().bind(aiBox.selectedProperty().not());
         anthropicHint.disableProperty().bind(aiBox.selectedProperty().not());
-        CheckBox findForksBox = new CheckBox("Look for active forks of stale repos");
+        CheckBox findForksBox = new CheckBox("Suggest active forks of stale repos");
+        findForksBox.setTooltip(tip("For each stale repo, look for a fork where people still work: a possible "
+                + "replacement. Free; uses a few extra GitHub requests per stale repo."));
         findForksBox.setSelected(PREFS.getBoolean(FIND_FORKS_KEY, true));
-        CheckBox forksBox = new CheckBox("Include forks in owner/* scans");
-        CheckBox archivedBox = new CheckBox("Include archived repos in owner/* scans");
+        CheckBox forksBox = new CheckBox("owner/* scans: include forks");
+        forksBox.setTooltip(tip("When you check a whole user or organization with owner/*, also check its "
+                + "repositories that are forks of other projects. Off: forks are skipped."));
+        CheckBox archivedBox = new CheckBox("owner/* scans: include archived repos");
+        archivedBox.setTooltip(tip("When you check a whole user or organization with owner/*, also check "
+                + "repositories the owner archived (made read-only). Off: they are skipped."));
         Hyperlink clearHistory = smallLink("Clear history\u2026");
         clearHistory.setOnAction(e -> clearHistory());
+        clearHistory.setTooltip(tip("Deletes every saved check. The Change column starts over from the next check."));
         VBox historyRow = new VBox(0, hint("The last " + History.KEEP + " checks are kept to show what changed."),
                 clearHistory);
 
@@ -229,9 +266,11 @@ public class App extends Application {
         run.getStyleClass().add("primary");
         run.setMaxWidth(Double.MAX_VALUE);
         run.setDefaultButton(true);   // Enter in the token field starts a check
+        run.setTooltip(tip("Checks every repository in the list now. Results appear as they arrive; Cancel "
+                + "(bottom right) stops a long check. Shortcut: Ctrl+Enter in the list."));
         Label runHint = hint("Ctrl+Enter in the repository list also runs a check.");
 
-        status = new Label("Ready");
+        status = new Label("Ready. New here? Click \"? Guide\" at the top left for a short setup.");
         status.getStyleClass().add("status-text");
 
         repoInput.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
@@ -242,31 +281,40 @@ public class App extends Application {
         });
 
         VBox sidebar = new VBox(
-                title, subtitle,
+                titleRow, subtitle,
                 repoHeader, repoInput, repoHint,
                 tokenHeader, tokenField, rememberBox,
-                section("STALE AFTER"), monthsRow, monthsHint,
-                section("OPTIONS"), aiBox, anthropicField, anthropicHint, findForksBox, forksBox, archivedBox, historyRow,
-                gap(14), run, runHint);
+                stepHeader("3", "STALE AFTER", false), monthsRow, monthsHint,
+                stepHeader("4", "CHECK", false), run, runHint,
+                gap(6), stepHeader("+", "OPTIONAL EXTRAS", true),
+                aiBox, anthropicField, anthropicHint, findForksBox, forksBox, archivedBox, historyRow);
         sidebar.getStyleClass().add("sidebar");
         sidebar.setPrefWidth(310);
         sidebar.setMinWidth(260);
 
         // ---------- summary cards ----------
         HBox cards = new HBox(10,
-                card(checkedValue, "Checked", null),
-                card(activeValue, "Active", "card-active"),
-                card(staleValue, "Stale", "card-stale"),
-                card(errorValue, "Could not check", "card-error"),
-                card(changedValue, "Changed since last check", "card-changed"));
+                card(checkedValue, "Checked", null, "Repositories in these results."),
+                card(activeValue, "Active", "card-active",
+                        "A person did upkeep (commit, release, merged PR or maintainer reply) within your window."),
+                card(staleValue, "Stale", "card-stale", "No upkeep by a person within your window. Bots don't count."),
+                card(errorValue, "Could not check", "card-error",
+                        "GitHub refused, or the repository was not found. Click the row to see why."),
+                card(changedValue, "Changed since last check", "card-changed",
+                        "Newly stale, recovered, or a new error compared with the previous check. "
+                        + "\"Show changes only\" lists them."));
         rows.addListener((ListChangeListener<Row>) c -> updateCounts());
 
         // ---------- toolbar: search, filter, export ----------
         TextField search = new TextField();
-        search.setPromptText("Filter by name…");
+        search.setPromptText("Filter by repository name…");
+        search.setTooltip(tip("Shows only repositories whose name contains this text."));
         search.setPrefWidth(240);
-        ToggleButton staleOnly = new ToggleButton("Stale only");
-        ToggleButton changesOnly = new ToggleButton("Changes only");
+        ToggleButton staleOnly = new ToggleButton("Show stale only");
+        staleOnly.setTooltip(tip("Click to hide active repositories and errors; click again to show everything."));
+        ToggleButton changesOnly = new ToggleButton("Show changes only");
+        changesOnly.setTooltip(tip("Click to show only repositories whose status changed since the previous "
+                + "check; click again to show everything."));
         Runnable refilter = () -> {
             String q = search.getText().strip().toLowerCase(Locale.ROOT);
             boolean onlyStale = staleOnly.isSelected();
@@ -277,7 +325,9 @@ public class App extends Application {
         search.textProperty().addListener((o, a, b) -> refilter.run());
         staleOnly.selectedProperty().addListener((o, a, b) -> refilter.run());
         changesOnly.selectedProperty().addListener((o, a, b) -> refilter.run());
-        Button export = new Button("Export CSV…");
+        Button export = new Button("Save as CSV…");
+        export.setTooltip(tip("Saves the rows shown in the table to a CSV file you can open in Excel or "
+                + "another spreadsheet."));
         export.getStyleClass().add("secondary");
         export.setOnAction(e -> exportCsv());
         export.disableProperty().bind(javafx.beans.binding.Bindings.isEmpty(rows));
@@ -323,11 +373,23 @@ public class App extends Application {
         table.getColumns().add(sourceCol);
         table.getColumns().add(verdictCol);
         table.getColumns().add(forkCol);
+        explain(repoCol, "The repository, as owner/name. Double-click a row to open it on GitHub.");
+        explain(statusCol, "Active: a person did upkeep within your window. Stale: nobody did. "
+                + "Archived: made read-only by its owner. Error: could not be checked (click the row for why).");
+        explain(changeCol, "Compared with the previous check: New, Newly stale, Recovered or New error. "
+                + "Empty means nothing changed.");
+        explain(lastCol, "The date of the most recent upkeep by a person.");
+        explain(daysCol, "Days since that upkeep.");
+        explain(sourceCol, "What that upkeep was: a commit, release, merged PR or maintainer comment.");
+        explain(verdictCol, "Claude's reading of a stale repo: ABANDONED, FINISHED or SLOW-MOVING. Only filled in "
+                + "when \"Ask Claude\" is on.");
+        explain(forkCol, "A fork of a stale repo where people still work: a possible replacement. "
+                + "Right-click the row to open it.");
         // Badges and dates must stay readable; names and "From" give way (they are in the detail panel too).
         statusCol.setMinWidth(80);
         changeCol.setMinWidth(105);
-        lastCol.setMinWidth(92);
-        daysCol.setMinWidth(80);
+        lastCol.setMinWidth(114);   // header titles sit in a label (for the tooltip), which pads a little more
+        daysCol.setMinWidth(90);
         verdictCol.setMinWidth(130);
         repoCol.setPrefWidth(155);
         sourceCol.setPrefWidth(105);
@@ -343,11 +405,12 @@ public class App extends Application {
             }
         });
 
-        Label placeholder = new Label("Add repositories on the left and click \"Check repositories\".");
-        table.setPlaceholder(placeholder);
-        filtered.predicateProperty().addListener((o, a, b) -> placeholder.setText(
-                rows.isEmpty() ? "Add repositories on the left and click \"Check repositories\"."
-                        : "No repositories match the filter."));
+        Label noMatch = new Label("No repositories match the filter. Clear the filter box or the "
+                + "\"Show …\" buttons to see everything.");
+        Node welcome = welcomePanel(repoInput, tokenField);
+        welcome.visibleProperty().bind(javafx.beans.binding.Bindings.isEmpty(rows));
+        noMatch.visibleProperty().bind(welcome.visibleProperty().not());
+        table.setPlaceholder(new StackPane(welcome, noMatch));
 
         table.setRowFactory(tv -> {
             TableRow<Row> row = new TableRow<>();
@@ -400,6 +463,7 @@ public class App extends Application {
         Button cancel = new Button("Cancel");
         cancel.getStyleClass().add("secondary");
         cancel.setVisible(false);
+        cancel.setTooltip(tip("Stops the check. Results so far stay on screen but are not saved."));
         cancel.setOnAction(e -> {
             if (running != null) running.cancel();
         });
@@ -428,12 +492,12 @@ public class App extends Application {
                 return;
             }
             if (repos.isEmpty()) {
-                status.setText("Enter at least one repository.");
+                status.setText("Add at least one repository to the list first (step 1), or click \"Try an example\".");
                 repoInput.requestFocus();
                 return;
             }
             if (token.isEmpty()) {
-                status.setText("Enter a GitHub token.");
+                status.setText("Paste a GitHub token first (step 2). \"How do I get one?\" shows how, in about a minute.");
                 tokenField.requestFocus();
                 return;
             }
@@ -496,11 +560,19 @@ public class App extends Application {
         });
 
         BorderPane root = new BorderPane(main);
-        root.setLeft(sidebar);
+        ScrollPane sidebarScroll = new ScrollPane(sidebar);
+        sidebarScroll.setFitToWidth(true);
+        // Not fit-to-height: that would squeeze the repository list instead of scrolling on short windows.
+        sidebarScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        sidebarScroll.getStyleClass().add("sidebar-scroll");
+        sidebarScroll.setMinWidth(270);
+        root.setLeft(sidebarScroll);
         root.setBottom(statusBar);
 
         Scene scene = new Scene(root, 1180, 760);
         scene.getStylesheets().add(Theme.stylesheet());
+        scene.getAccelerators().put(new javafx.scene.input.KeyCodeCombination(KeyCode.F1),
+                () -> guide.show(stage, Guide.Topic.START));
         stage.setTitle("Repo Health Monitor");
         stage.setMinWidth(900);
         stage.setMinHeight(560);
@@ -526,7 +598,8 @@ public class App extends Application {
         if (fork) detailFork.setText("Active fork: " + row.fork.get() + "  ·  " + row.forkNote + "  ↗");
         if (!has) {
             detailTitle.setText(rows.isEmpty() ? "No results yet" : "Select a repository");
-            detailSource.setText("Details, signals and the AI assessment appear here.");
+            detailSource.setText("Click a row in the table to see why it is stale or active, its history, "
+                    + "Claude's assessment and any active fork.");
             detailText.clear();
             return;
         }
@@ -857,6 +930,12 @@ public class App extends Application {
         label.getStyleClass().addAll("badge", kind);
     }
 
+    private static VBox card(Label value, String caption, String styleClass, String explanation) {
+        VBox card = card(value, caption, styleClass);
+        Tooltip.install(card, tip(explanation));
+        return card;
+    }
+
     private static VBox card(Label value, String caption, String styleClass) {
         value.getStyleClass().add("card-value");
         Label label = new Label(caption);
@@ -868,6 +947,95 @@ public class App extends Application {
         HBox.setHgrow(card, Priority.ALWAYS);
         card.setMaxWidth(Double.MAX_VALUE);
         return card;
+    }
+
+    /** A tooltip that wraps and appears quickly, for explaining what a control does. */
+    private static Tooltip tip(String text) {
+        Tooltip t = new Tooltip(text);
+        t.setWrapText(true);
+        t.setMaxWidth(340);
+        t.setShowDelay(javafx.util.Duration.millis(350));
+        t.setShowDuration(javafx.util.Duration.seconds(30));
+        return t;
+    }
+
+    /** "1  REPOSITORIES TO CHECK": a numbered step heading in the sidebar ("+" for optional ones). */
+    private static HBox stepHeader(String number, String text, boolean optional) {
+        Label n = new Label(number);
+        n.getStyleClass().add("step-number");
+        if (optional) n.getStyleClass().add("step-number-optional");
+        HBox box = new HBox(6, n, section(text));
+        box.setAlignment(Pos.BOTTOM_LEFT);
+        return box;
+    }
+
+    /** Puts a column's title in a label with a tooltip, so hovering the header explains the column. */
+    private static void explain(TableColumn<Row, String> column, String explanation) {
+        Label header = new Label(column.getText());
+        header.setTooltip(tip(explanation));
+        column.setText("");
+        column.setGraphic(header);
+    }
+
+    /**
+     * Shown instead of the empty table until the first results exist: the three setup steps, each ticked
+     * off as it is done, an example list to try, and the way to the guide.
+     */
+    private Node welcomePanel(TextArea repoInput, PasswordField tokenField) {
+        Label heading = new Label("Welcome! Let's check your first repositories.");
+        heading.getStyleClass().add("welcome-title");
+        Label intro = new Label("This app finds GitHub repositories that nobody looks after anymore: no commit, "
+                + "release, merged pull request or maintainer reply by a person for months.");
+        intro.setWrapText(true);
+        intro.setMinHeight(Region.USE_PREF_SIZE);
+        intro.setPrefWidth(520);
+        intro.getStyleClass().add("welcome-text");
+
+        Label step1 = new Label();
+        Label step2 = new Label();
+        Label step3 = new Label("Click \"Check repositories\" (step 4 on the left).");
+        step3.getStyleClass().add("welcome-step");
+        Runnable refresh = () -> {
+            tick(step1, !repoInput.getText().isBlank(), "Add repositories to the list on the left (step 1).");
+            tick(step2, !tokenField.getText().isBlank(), "Paste a GitHub token (step 2).");
+        };
+        repoInput.textProperty().addListener((o, a, b) -> refresh.run());
+        tokenField.textProperty().addListener((o, a, b) -> refresh.run());
+        refresh.run();
+
+        Button example = new Button("Try an example");
+        example.getStyleClass().add("secondary");
+        example.setTooltip(tip("Fills the list with five well-known repositories, some active and some stale."));
+        example.setOnAction(e -> {
+            String now = repoInput.getText().strip();
+            repoInput.setText(now.isEmpty() ? EXAMPLE_REPOS : now + "\n" + EXAMPLE_REPOS);
+        });
+        Button tokenSteps = new Button("How do I get a token?");
+        tokenSteps.getStyleClass().add("secondary");
+        tokenSteps.setOnAction(e -> showTokenHelp());
+        Button openGuide = new Button("Open the guide");
+        openGuide.getStyleClass().add("secondary");
+        openGuide.setOnAction(e -> guide.show(stage, Guide.Topic.START));
+        HBox buttons = new HBox(8, example, tokenSteps, openGuide);
+
+        Label optional = new Label("Optional: tick \"Ask Claude to judge stale repos\" for a verdict on each stale "
+                + "repo (needs an Anthropic account). Hover over anything for a short explanation.");
+        optional.setWrapText(true);
+        optional.setMinHeight(Region.USE_PREF_SIZE);
+        optional.setPrefWidth(520);
+        optional.getStyleClass().add("hint");
+
+        VBox box = new VBox(10, heading, intro, step1, step2, step3, buttons, optional);
+        box.getStyleClass().add("welcome");
+        box.setAlignment(Pos.CENTER_LEFT);
+        box.setMaxWidth(560);
+        box.setMaxHeight(Region.USE_PREF_SIZE);
+        return box;
+    }
+
+    private static void tick(Label label, boolean done, String text) {
+        label.setText((done ? "✓  " : "○  ") + text);
+        label.getStyleClass().setAll("label", "welcome-step", done ? "welcome-done" : "welcome-todo");
     }
 
     private static Label section(String text) {

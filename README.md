@@ -44,7 +44,7 @@ Best first: most stars, then most recent push. Up to 3 are listed. Example: for 
 The app shows the best fork in an **Active fork** column and as a link in the detail panel (right-click
 a row for **Open active fork**); all of them are listed in the report, which Claude also reads. The
 command line prints them under each stale repo. Forks are only looked up for stale repos, at 1 to 6 extra
-GitHub API calls each. Untick **Look for active forks of stale repos**, or pass `--no-fork-search`, to skip it.
+GitHub API calls each. Untick **Suggest active forks of stale repos**, or pass `--no-fork-search`, to skip it.
 
 ## Claude's assessment (optional)
 For each **stale** repo, Claude Opus 5.5 (`claude-opus-5-5`) reads the facts the app collected and
@@ -56,7 +56,7 @@ rate-limited moments are retried twice by the SDK. Calls are billed to your Anth
 Signing in, in order of preference:
 - **Your own computer:** run `ant auth login` once (a Claude Console account; no key to copy).
 - **Or** set the `ANTHROPIC_API_KEY` environment variable, or paste a key into the field under
-  "Ask Claude about stale repos" in the app (saved only if "Remember keys" is ticked).
+  "Ask Claude to judge stale repos" in the app (saved only if "Remember keys" is ticked).
 - **GitHub Actions:** add a repository secret named `ANTHROPIC_API_KEY`. Without it the workflow runs
   with `--no-ai`.
 
@@ -67,12 +67,17 @@ asking Claude for the rest of that check instead of failing the same way for eve
 status line, or the end of the command-line report, says why.
 
 ## The desktop app
+New here? The app walks you through it: the sidebar is numbered in the order you fill it in (repositories,
+GitHub token, months, check), an empty window shows a checklist with a **Try an example** button, and
+**? Guide** (or F1) opens setup steps and an explanation of every column. Hover over any button, option,
+card or column title for a one-line explanation.
+
 - Enter repos on the left (or **Load from file…**, e.g. `repos.txt`), paste a token, and click
   **Check repositories** (or press Ctrl+Enter). **Cancel** stops a long run.
-- Cards at the top count active, stale and failed repos. Filter the table by name or show only stale repos.
+- Cards at the top count active, stale and failed repos. Filter the table by name, or use **Show stale only** / **Show changes only**.
 - Status and AI verdict are color-coded. Click a row for the full report; double-click it (or right-click)
   to open it on GitHub or copy its name or report.
-- **Export CSV…** saves the rows currently shown.
+- **Save as CSV…** saves the rows currently shown.
 - The app remembers past checks (see below) and opens showing the last results.
 
 ## Remembering past runs
@@ -90,7 +95,7 @@ that was not an error.
 
 - **Desktop app:** history lives in `~/.repo-health-monitor/history` (your user folder, not this
   project). It opens with the last results, shows a Change column, a "Changed since last check" card, a
-  **Changes only** filter, and a timeline per repo ("Stale Dec 6 · Active Nov 29 … (stale since Dec 6)").
+  **Show changes only** filter, and a timeline per repo ("Stale Dec 6 · Active Nov 29 … (stale since Dec 6)").
   **Clear history…** in the sidebar deletes it. Cancelled checks are not saved.
 - **Command line:** pass `--history DIR` to save runs there and print a "Changes since earlier runs"
   section first. Add `--fail-on changes` to exit 1 only when something got worse (newly stale, new error,
