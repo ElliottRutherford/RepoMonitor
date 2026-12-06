@@ -1,3 +1,14 @@
 # One repository per line as owner/name, or owner/* for every repository of a user or organization
 # (forks and archived repos are skipped). Lines starting with # are ignored.
 octocat/Hello-World
+microsoft/vscode
+torvalds/linux
+python/cpython
+atom/theorist
+atom/atomic-model
+timonier/atom
+martinruenz/atom-ctrl-last-tab
+moment/moment
+jashkenas/underscore
+request/request
+octocat/Spoon-Knife
