@@ -5,7 +5,6 @@ microsoft/vscode
 torvalds/linux
 python/cpython
 atom/theorist
-atom/atomic-model
 timonier/atom
 martinruenz/atom-ctrl-last-tab
 moment/moment
