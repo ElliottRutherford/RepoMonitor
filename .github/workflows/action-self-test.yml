@@ -30,6 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 4   # more at once and Maven Central throttles the build's plugin downloads (429)
       matrix:
         include:
           - { deps: .github/samples/npm/package.json, expect: "expressjs/express lodash/lodash" }
