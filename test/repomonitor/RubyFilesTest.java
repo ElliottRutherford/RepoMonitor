@@ -88,4 +88,69 @@ class RubyFilesTest {
         assertEquals(List.of("v", "u(dev)"), names(p));
         assertEquals(List.of(), unread(p));
     }
+
+    @Test
+    void oneLineBlocks() {
+        Dependencies.Parsed p = RubyFiles.parse("""
+                group :test do gem 'rspec' end
+                group :development do
+                  if ENV["X"] then gem 'a' end
+                  gem 'b'
+                end
+                gem 'prod'
+                """);
+        assertEquals(List.of("rspec(dev)", "a(dev)", "b(dev)", "prod"), names(p));
+    }
+
+    @Test
+    void multiLineGemCalls() {
+        Dependencies.Parsed p = RubyFiles.parse("""
+                gem 'mg2',
+                  group: :test
+                gem 'x',
+                  github: 'o/x'
+                gem 'y',
+                  path: 'engines/y'
+                gem 'z'
+                """);
+        assertEquals(List.of("mg2(dev)", "x", "z"), names(p));
+        assertEquals("https://github.com/o/x", p.deps().get(1).spec());
+        assertEquals(List.of("y -> " + NpmRegistry.NON_REGISTRY), unread(p));
+    }
+
+    @Test
+    void pathGitGithubBlocks() {
+        Dependencies.Parsed p = RubyFiles.parse("""
+                path 'engines' do
+                  gem 'admin'
+                end
+                git 'https://gitlab.com/o/r' do
+                  gem 'g'
+                end
+                github 'o/r' do
+                  gem 'h'
+                end
+                git 'https://github.com/o/k.git' do
+                  gem 'k'
+                end
+                gem 'after'
+                """);
+        assertEquals(List.of("h", "k", "after"), names(p));
+        assertEquals("https://github.com/o/r", p.deps().get(0).spec());
+        assertEquals("https://github.com/o/k.git", p.deps().get(1).spec());
+        assertEquals(List.of("admin -> " + NpmRegistry.NON_REGISTRY, "g -> " + NpmRegistry.NON_REGISTRY), unread(p));
+    }
+
+    @Test
+    void gemWithItsOwnBlock() {
+        Dependencies.Parsed p = RubyFiles.parse("""
+                group :test do
+                  gem 'blk' do
+                  end
+                  gem 'after'
+                end
+                gem 'prod'
+                """);
+        assertEquals(List.of("blk(dev)", "after(dev)", "prod"), names(p));
+    }
 }

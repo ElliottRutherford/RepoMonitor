@@ -21,14 +21,20 @@ final class RubyFiles {
 
     private static final Pattern GEM = Pattern.compile("^gem\\s*\\(?\\s*([\"'])([^\"']+)\\1(.*)$");
     private static final Pattern GROUP = Pattern.compile("^group\\b(.*?)\\bdo\\b.*$");
-    private static final Pattern SOURCE_BLOCK = Pattern.compile("^source\\s*\\(?\\s*([\"'])([^\"']+)\\1.*\\bdo\\b.*$");
+    private static final Pattern WHERE_BLOCK =   // source/git/github/path "…" do: where the gems inside come from
+            Pattern.compile("^(source|git|github|path)\\s*\\(?\\s*([\"'])([^\"']+)\\2.*\\bdo\\b.*$");
+    private static final Pattern ONE_LINE = Pattern.compile("^(.*?)\\b(gem\\b.*?)[;\\s]*\\bend\\)?$");
+    private static final Pattern ENDS_BLOCK = Pattern.compile(".*\\bend\\)?$");
+    private static final Pattern ENDS_DO = Pattern.compile(".*\\bdo(\\s*\\|[^|]*\\|)?$");
     private static final Pattern OPENS = Pattern.compile("^(if|unless|case|begin|while|until)\\b.*|.*\\bdo(\\s*\\|[^|]*\\|)?$");
     private static final Pattern OPTION = Pattern.compile("(?:\\b(\\w+):(?!:)|:(\\w+)\\s*=>)\\s*");
     private static final Pattern NAMES = Pattern.compile(":(\\w+)|\"([^\"]*)\"|'([^']*)'");
     private static final Set<String> SHIPPED = Set.of("default", "production");
 
-    /** A block opened by "do" or "if": a group's dev flag and a source's URL, null where it sets neither. */
-    private record Block(Boolean dev, String source) {}
+    /** A block opened by "do" or "if": what it says about the gems inside (null / false where it says nothing). */
+    private record Block(Boolean dev, String source, String git, String github, boolean path) {
+        static final Block PLAIN = new Block(null, null, null, null, false);
+    }
 
     private RubyFiles() {}
 
@@ -40,26 +46,61 @@ final class RubyFiles {
         List<Dependency> deps = new ArrayList<>();
         List<Unmapped> unread = new ArrayList<>();
         Deque<Block> blocks = new ArrayDeque<>();
-        for (String raw : text.split("\\R")) {
-            String line = PythonFiles.withoutComment(raw).strip();
-            if (line.equals("end") || line.startsWith("end ") || line.startsWith("end)")) {
-                blocks.pollFirst();
-                continue;
+        String[] lines = text.split("\\R");
+        for (int i = 0; i < lines.length; i++) {
+            String line = PythonFiles.withoutComment(lines[i]).strip();
+            while (line.endsWith(",") && i + 1 < lines.length) {   // a call continued on the next line
+                line += " " + PythonFiles.withoutComment(lines[++i]).strip();
             }
-            Matcher m = GEM.matcher(line);
-            if (m.matches()) {
-                gem(m.group(2), m.group(3), blocks, deps, unread);
-            } else if (line.equals("gemspec") || line.startsWith("gemspec ") || line.startsWith("gemspec(")) {
-                unread.add(new Unmapped(new Dependency("gemspec", "", false), GEMSPEC));
-            } else if ((m = GROUP.matcher(line)).matches()) {
-                blocks.push(new Block(dev(m.group(1)), null));
-            } else if ((m = SOURCE_BLOCK.matcher(line)).matches()) {
-                blocks.push(new Block(null, m.group(2)));
-            } else if (OPENS.matcher(line).matches()) {
-                blocks.push(new Block(null, null));
-            }
+            handle(line, blocks, deps, unread);
         }
         return new Parsed("rubygems", deps, unread);
+    }
+
+    private static void handle(String line, Deque<Block> blocks, List<Dependency> deps, List<Unmapped> unread) {
+        if (line.equals("end") || line.startsWith("end ") || line.startsWith("end)")) {
+            blocks.pollFirst();
+            return;
+        }
+        if (ENDS_BLOCK.matcher(masked(line)).matches()) {   // opened and closed on one line: group :test do gem "x" end
+            Matcher one = ONE_LINE.matcher(line);
+            if (one.matches() && !one.group(1).isBlank()) {
+                boolean opened = open(one.group(1).strip(), blocks);
+                handle(one.group(2), blocks, deps, unread);
+                if (opened) blocks.pollFirst();
+            }
+            return;
+        }
+        Matcher m = GEM.matcher(line);
+        if (m.matches()) {
+            gem(m.group(2), m.group(3), blocks, deps, unread);
+            if (ENDS_DO.matcher(masked(m.group(3))).matches()) blocks.push(Block.PLAIN);   // gem "x" do … end
+        } else if (line.equals("gemspec") || line.startsWith("gemspec ") || line.startsWith("gemspec(")) {
+            unread.add(new Unmapped(new Dependency("gemspec", "", false), GEMSPEC));
+        } else {
+            open(line, blocks);
+        }
+    }
+
+    /** Pushes the block line opens, if it opens one. */
+    private static boolean open(String line, Deque<Block> blocks) {
+        Matcher m = GROUP.matcher(line);
+        if (m.matches()) {
+            blocks.push(new Block(dev(m.group(1)), null, null, null, false));
+        } else if ((m = WHERE_BLOCK.matcher(line)).matches()) {
+            String value = m.group(3);
+            blocks.push(switch (m.group(1)) {
+                case "source" -> new Block(null, value, null, null, false);
+                case "git" -> new Block(null, null, value, null, false);
+                case "github" -> new Block(null, null, null, value, false);
+                default -> new Block(null, null, null, null, true);
+            });
+        } else if (OPENS.matcher(line).matches()) {
+            blocks.push(Block.PLAIN);
+        } else {
+            return false;
+        }
+        return true;
     }
 
     private static void gem(String name, String rest, Deque<Block> blocks, List<Dependency> deps, List<Unmapped> unread) {
@@ -84,12 +125,19 @@ final class RubyFiles {
         if (source == null) source = blocks.stream().map(Block::source).filter(x -> x != null).findFirst().orElse(null);
         String github = string(options.get("github"));
         String git = string(options.get("git"));
+        boolean path = options.containsKey("path");
+        for (Block b : blocks) {   // innermost first; the gem's own options win
+            if (github != null || git != null || path) break;
+            github = b.github();
+            git = b.git();
+            path = b.path();
+        }
         if (github != null) {
             deps.add(new Dependency(name, "https://github.com/" + github, dev));
         } else if (git != null) {
             if (PythonFiles.gitHubRepo(git) != null) deps.add(new Dependency(name, git, dev));
             else unread.add(new Unmapped(new Dependency(name, "", dev), NpmRegistry.NON_REGISTRY));
-        } else if (options.containsKey("path")) {
+        } else if (path) {
             unread.add(new Unmapped(new Dependency(name, "", dev), NpmRegistry.NON_REGISTRY));
         } else if (source != null && !source.matches("https?://rubygems\\.org/?")) {
             unread.add(new Unmapped(new Dependency(name, "", dev), "not on rubygems.org (source " + source + ")"));
