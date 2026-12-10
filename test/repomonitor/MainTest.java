@@ -173,4 +173,57 @@ class MainTest {
         assertTrue(md.contains("**1 dependency added in this change comes from a stale or unreachable repo.**"), md);
         assertTrue(md.contains("**1 dependency could not be looked up**"), md);
     }
+
+    // ---------- changes since the last run ----------
+
+    private static final java.time.LocalDate LAST = java.time.LocalDate.of(2026, 12, 3);
+
+    @Test
+    void markdownShowsChanges() {
+        Checker.Report report = new Checker.Report(List.of(checked("o/old", 400, null), failed("o/gone", "GitHub API 404: not found"),
+                checked("o/back", 10, null), checked("o/same", 500, null)), 0, null);
+        Map<String, History.Change> changes = new LinkedHashMap<>();
+        changes.put("o/old", History.Change.NEWLY_STALE);
+        changes.put("o/gone", History.Change.NEW_ERROR);
+        changes.put("o/back", History.Change.RECOVERED);
+        changes.put("o/same", History.Change.NONE);
+        String md = Main.markdown("pom.xml", report, 6, mapping("o/old", "g:old", "o/gone", "g:gone", "o/back", "g:back",
+                "o/same", "g:same"), null, changes, LAST);
+        assertTrue(md.contains("### What changed since the last run (2026-12-03)"), md);
+        assertTrue(md.contains("- 🔴 Newly stale: [o/old](https://github.com/o/old) (g:old)"), md);
+        assertTrue(md.contains("- ⚠️ New error: [o/gone](https://github.com/o/gone) (g:gone)"), md);
+        assertTrue(md.contains("- 🟢 Recovered: [o/back](https://github.com/o/back) (g:back)"), md);
+        assertTrue(!md.contains(": [o/same]"), md);
+        assertTrue(md.indexOf("### What changed") < md.indexOf("| Status |"), md);
+    }
+
+    @Test
+    void markdownNoChanges() {
+        Checker.Report report = new Checker.Report(List.of(checked("o/a", 10, null)), 0, null);
+        String md = Main.markdown("pom.xml", report, 6, mapping("o/a", "a"), null, Map.of("o/a", History.Change.NONE), LAST);
+        assertTrue(md.contains("No changes since the last run (2026-12-03)."), md);
+    }
+
+    @Test
+    void markdownFirstHistoryRun() {
+        Checker.Report report = new Checker.Report(List.of(checked("o/a", 10, null)), 0, null);
+        String md = Main.markdown("pom.xml", report, 6, mapping("o/a", "a"), null, Map.of("o/a", History.Change.FIRST_CHECK), null);
+        assertTrue(md.contains("First run with history: changes since this run will show from the next one."), md);
+    }
+
+    @Test
+    void markdownWithoutHistory() {
+        Checker.Report report = new Checker.Report(List.of(checked("o/a", 10, null)), 0, null);
+        String md = Main.markdown("pom.xml", report, 6, mapping("o/a", "a"), null);
+        assertTrue(!md.contains("What changed") && !md.contains("First run with history") && !md.contains("No changes since"), md);
+    }
+
+    @Test
+    void changesFailOnLookupErrors() {
+        Dependencies.Mapping outage = new Dependencies.Mapping(Map.of(), List.of(
+                new Dependencies.Unmapped(dep("serde", false), "crates.io error: 500")));
+        assertTrue(Main.failsOnChanges(false, outage));
+        assertTrue(!Main.failsOnChanges(false, mapping("o/a", "a")));
+        assertTrue(Main.failsOnChanges(true, null));
+    }
 }

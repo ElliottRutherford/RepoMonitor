@@ -44,7 +44,7 @@ public class Main {
                                   (keeps the last %d runs)
               --fail-on any       exit 1 if any repo is stale or could not be checked (default)
               --fail-on changes   exit 1 only if a repo became stale, newly failed, or is new and
-                                  stale or failing (needs --history)
+                                  stale or failing, or a registry lookup failed (needs --history)
               --fail-on new       exit 1 only if a dependency added since --deps-baseline comes from a
                                   stale or failing repo (without a baseline, same as any)
               --deps-baseline F   an earlier version of the --deps file, e.g. from the base branch;
@@ -172,9 +172,10 @@ public class Main {
         History.Run run = History.runOf(report, months, OffsetDateTime.now(ZoneOffset.UTC));
         Map<String, History.Change> changes = new LinkedHashMap<>();
         boolean worse = false;
+        List<History.Run> earlier = List.of();
         if (historyDir != null) {
             History history = new History(historyDir);
-            List<History.Run> earlier = History.sameWindow(history.load(), months);
+            earlier = History.sameWindow(history.load(), months);
             for (History.Entry e : run.entries()) {
                 History.Change c = History.change(e, earlier);
                 changes.put(e.repo(), c);
@@ -189,11 +190,12 @@ public class Main {
         }
         if (markdown) {
             System.out.print(markdown(depsFile == null ? String.join(", ", targets) : depsFile.toString(),
-                    report, months, npm, newNames));
+                    report, months, npm, newNames, historyDir == null ? null : changes,
+                    earlier.isEmpty() ? null : earlier.get(0).checkedAt().toLocalDate()));
         } else {
             print(report, months, changes, npm);
         }
-        boolean problem = failOnChanges ? worse : failsWithoutHistory(failOn, report, npm, newNames);
+        boolean problem = failOnChanges ? failsOnChanges(worse, npm) : failsWithoutHistory(failOn, report, npm, newNames);
         System.exit(problem ? 1 : 0);
     }
 
@@ -255,6 +257,11 @@ public class Main {
     private static boolean failsWithoutHistory(String failOn, Checker.Report report, Dependencies.Mapping deps,
                                                Set<String> newNames) {
         return failOn.equals("new") && newNames != null ? failsOnNew(report, deps, newNames) : failsOnAny(report, deps);
+    }
+
+    /** --fail-on changes: something got worse since the last run, or a registry could not be asked (an outage). */
+    static boolean failsOnChanges(boolean worse, Dependencies.Mapping deps) {
+        return worse || deps != null && deps.unmapped().stream().anyMatch(Dependencies::lookupFailed);
     }
 
     /** --fail-on any: a repo is stale or could not be checked. */
@@ -325,6 +332,15 @@ public class Main {
      */
     static String markdown(String file, Checker.Report report, int months, Dependencies.Mapping deps,
                            Set<String> newNames) {
+        return markdown(file, report, months, deps, newNames, null, null);
+    }
+
+    /**
+     * As above, with what changed since the last run: changes is null without --history; lastRun is the date of the
+     * last earlier run, null on the first run with history.
+     */
+    static String markdown(String file, Checker.Report report, int months, Dependencies.Mapping deps,
+                           Set<String> newNames, Map<String, History.Change> changes, java.time.LocalDate lastRun) {
         Dependencies.Mapping m = deps == null ? new Dependencies.Mapping(Map.of(), List.of()) : deps;
         StringBuilder md = new StringBuilder("## Dependency health: `" + file + "`\n\n");
         List<Checker.Result> results = new ArrayList<>(report.results());
@@ -351,6 +367,7 @@ public class Main {
             md.append(stale).append(" of ").append(results.size()).append(" repos look unmaintained (no upkeep by a person in ")
                     .append(months).append("+ months)")
                     .append(errors > 0 ? ", " + errors + " could not be checked.\n\n" : ".\n\n");
+            if (changes != null) md.append(changesSection(results, m, changes, lastRun));
             results.sort(java.util.Comparator.comparingInt(r -> rank(r, m, newNames)));   // stable: keeps check order
             md.append("| Status | Repository | Dependency | Last upkeep | Note |\n|---|---|---|---|---|\n");
             for (Checker.Result r : results) {
@@ -394,6 +411,25 @@ public class Main {
                 .append("Stale: no commit, release, merged PR or maintainer reply by a person in ").append(months)
                 .append(" months.</sub>\n");
         return md.toString();
+    }
+
+    /** "### What changed since the last run": newly stale, new errors, recovered, each with its dependencies. */
+    private static String changesSection(List<Checker.Result> results, Dependencies.Mapping m,
+                                         Map<String, History.Change> changes, java.time.LocalDate lastRun) {
+        if (lastRun == null) return "First run with history: changes since this run will show from the next one.\n\n";
+        StringBuilder sb = new StringBuilder();
+        for (History.Change c : List.of(History.Change.NEWLY_STALE, History.Change.NEW_ERROR, History.Change.RECOVERED)) {
+            String icon = c == History.Change.NEWLY_STALE ? "🔴" : c == History.Change.NEW_ERROR ? "⚠️" : "🟢";
+            for (Checker.Result r : results) {
+                if (changes.get(r.repo()) != c) continue;
+                List<String> names = m.repos().getOrDefault(r.repo(), List.of()).stream().map(d -> cell(d.name())).toList();
+                sb.append("- ").append(icon).append(' ').append(c.label).append(": [").append(r.repo())
+                        .append("](https://github.com/").append(r.repo()).append(")")
+                        .append(names.isEmpty() ? "" : " (" + String.join(", ", names) + ")").append('\n');
+            }
+        }
+        if (sb.isEmpty()) return "No changes since the last run (" + lastRun + ").\n\n";
+        return "### What changed since the last run (" + lastRun + ")\n\n" + sb + "\n";
     }
 
     /** Dependencies added since the baseline whose registry could not be asked. */
