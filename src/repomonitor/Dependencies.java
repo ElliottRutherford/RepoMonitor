@@ -90,6 +90,7 @@ final class Dependencies {
         if (ecosystem.equals("npm") || ecosystem.equals("pypi")) return count == 1 ? "package" : "packages";
         if (ecosystem.equals("go")) return count == 1 ? "module" : "modules";
         if (ecosystem.equals("cargo")) return count == 1 ? "crate" : "crates";
+        if (ecosystem.equals("rubygems")) return count == 1 ? "gem" : "gems";
         return count == 1 ? "dependency" : "dependencies";
     }
 
@@ -144,9 +145,9 @@ final class Dependencies {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         boolean requirements = name.contains("requirements") && name.endsWith(".txt");
         if (!requirements && !List.of("package.json", "pyproject.toml", "pipfile", "pom.xml", "build.gradle", "build.gradle.kts",
-                "libs.versions.toml", "go.mod", "cargo.toml").contains(name)) {
+                "libs.versions.toml", "go.mod", "cargo.toml", "gemfile").contains(name)) {
             throw new IllegalArgumentException("Not a supported build file (use package.json, requirements.txt, "
-                    + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml, go.mod or Cargo.toml)");
+                    + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml or Gemfile)");
         }
         String text;
         try {
@@ -163,6 +164,7 @@ final class Dependencies {
             case "libs.versions.toml" -> JavaBuildFiles.catalogFile(text);
             case "go.mod" -> GoModules.parse(text);
             case "cargo.toml" -> CargoFiles.parse(text);
+            case "gemfile" -> RubyFiles.parse(text);
             case "build.gradle", "build.gradle.kts" -> JavaBuildFiles.gradle(text, catalogNear(file));
             default -> throw new IllegalStateException("unreachable: " + name);
         };
