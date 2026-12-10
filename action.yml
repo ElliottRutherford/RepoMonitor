@@ -19,7 +19,10 @@ inputs:
   fail-on:
     description: >-
       new: on a pull request, fail only if a dependency it adds comes from a stale or unreachable repo
-      (otherwise like any). any: fail if any dependency's repo is stale or unreachable. never: report only.
+      (otherwise like any). any: fail if any dependency's repo is stale or unreachable. changes: on a pull
+      request like new; otherwise fail only when a dependency's repo newly became stale or unreachable since
+      the last run (keeps history between runs as a run artifact; needs permissions: actions: read).
+      never: report only.
     default: new
   github-token:
     description: Token for GitHub API reads and the pull request comment.
@@ -58,19 +61,57 @@ runs:
         FAIL_ON: ${{ inputs.fail-on }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        GH_TOKEN: ${{ inputs.github-token }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        EVENT_NAME: ${{ github.event_name }}
+        REPO: ${{ github.repository }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         case "$FAIL_ON" in
-          new|any|never) ;;
-          *) echo "::error::fail-on must be new, any or never, not '$FAIL_ON'."; exit 2 ;;
+          new|any|changes|never) ;;
+          *) echo "::error::fail-on must be new, any, changes or never, not '$FAIL_ON'."; exit 2 ;;
         esac
+        pull_request=false
+        case "$EVENT_NAME" in pull_request*) pull_request=true ;; esac
         if [ ! -f "$DEPS" ]; then
           echo "::error::$DEPS not found. Check the deps path, and run actions/checkout before this action."
           exit 2
         fi
         args=(--deps "$DEPS" --months "$MONTHS" --format markdown)
-        if [ "$FAIL_ON" = new ]; then args+=(--fail-on new); fi
+        if [ "$FAIL_ON" = new ] || { [ "$FAIL_ON" = changes ] && [ "$pull_request" = true ]; }; then
+          args+=(--fail-on new)
+        fi
+
+        # fail-on changes outside pull requests: continue from the history the last run saved as an artifact,
+        # so only news fails. Caches aren't used: GitHub drops one unused for 7 days, the gap between weekly runs.
+        if [ "$FAIL_ON" = changes ] && [ "$pull_request" = false ]; then
+          name="repo-health-history-$(printf '%s' "$DEPS" | tr '/\\:<>|*?"' '_________')"
+          hist="$RUNNER_TEMP/rhm-history"
+          rm -rf "$hist"
+          mkdir -p "$hist"
+          first="this run counts as the first: any stale or unreachable dependency fails it, and only news fails later runs"
+          if run_id=$(gh api "repos/$REPO/actions/artifacts?name=$name&per_page=10" \
+                        --jq '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty' 2> "$RUNNER_TEMP/rhm-api.txt"); then
+            if [ -z "$run_id" ]; then
+              echo "::warning::No saved history ($name) yet, or it expired: $first."
+            elif gh run download "$run_id" --repo "$REPO" --name "$name" --dir "$hist"; then
+              echo "Loaded history from run $run_id ($(ls "$hist" | wc -l) saved checks)."
+            else
+              echo "::warning::Could not download the history saved by run $run_id: $first."
+            fi
+          else
+            echo "::warning::Could not list this repository's artifacts ($(head -c 200 "$RUNNER_TEMP/rhm-api.txt")). Add 'actions: read' to the workflow's permissions; until then $first."
+          fi
+          args+=(--history "$hist" --fail-on changes)
+          # Scheduled runs carry no repository details in their event, so ask the API for the default branch.
+          default=$(gh api "repos/$REPO" --jq .default_branch 2>/dev/null || true)
+          if [ -n "$default" ] && [ "${GITHUB_REF#refs/heads/}" = "$default" ]; then
+            echo "save-history=true" >> "$GITHUB_OUTPUT"
+            echo "history-name=$name" >> "$GITHUB_OUTPUT"
+          else
+            echo "Not on the default branch ($default): this run's history won't be saved."
+          fi
+        fi
 
         # On a pull request, the base branch's copy of the build file tells which dependencies are new.
         if [ -n "$BASE_SHA" ]; then
@@ -151,18 +192,33 @@ runs:
           echo "::warning::Could not post the pull request comment (see the gh error above: often a pull request from a fork, or a workflow without 'pull-requests: write'). The report is in the run summary."
         fi
 
+    # Before Result, which fails the job on news: the history must be saved anyway, or the next run would
+    # report the same news again.
+    - name: Save history for the next run
+      if: steps.check.outputs.save-history == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.check.outputs.history-name }}
+        path: ${{ runner.temp }}/rhm-history
+        retention-days: 90
+        if-no-files-found: ignore
+        overwrite: true
+
     - name: Result
       shell: bash
       env:
         STATUS: ${{ steps.check.outputs.status }}
         FAIL_ON: ${{ inputs.fail-on }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         if [ "$STATUS" = 1 ] && [ "$FAIL_ON" = never ]; then
           echo "Problems found; fail-on is never, so the run passes. See the report in the summary."
           exit 0
         fi
         if [ "$STATUS" = 1 ]; then
-          if [ "$FAIL_ON" = new ]; then
+          if [ "$FAIL_ON" = changes ] && [ -z "$BASE_SHA" ]; then
+            echo "::error::A dependency's repo newly became stale or unreachable since the last run (or this is the first run with history, or a registry lookup failed). See the report in the summary."
+          elif [ "$FAIL_ON" = new ] || [ "$FAIL_ON" = changes ]; then
             echo "::error::A dependency added here (or, without a base branch, any dependency) comes from a stale or unreachable repo. See the report in the summary."
           else
             echo "::error::A dependency comes from a stale or unreachable repo. See the report in the summary."

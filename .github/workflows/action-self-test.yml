@@ -23,3 +23,18 @@ jobs:
       - uses: ./
         with:
           deps: build.gradle.kts
+
+  # By hand only (Actions tab, "Run workflow" on main): run it twice; the second run continues from the history
+  # the first saved and shows "What changed since the last run" or "No changes since…".
+  history:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read      # to find the history artifact of the last run
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./
+        with:
+          deps: build.gradle.kts
+          fail-on: changes

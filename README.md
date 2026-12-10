@@ -233,6 +233,7 @@ on:
 permissions:
   contents: read
   pull-requests: write            # for the pull request comment
+  actions: read                   # for fail-on: changes, to find the last run's history
 jobs:
   deps:
     runs-on: ubuntu-latest
@@ -241,6 +242,7 @@ jobs:
       - uses: ElliottRutherford/RepoMonitor@v1
         with:
           deps: pom.xml
+          fail-on: changes
 ```
 
 - The report (a table of each dependency's repo, its status and last upkeep) goes to the run's summary. On a
@@ -250,6 +252,14 @@ jobs:
   action compares with the base branch's copy of the build file (and of `gradle/libs.versions.toml`).
   Scheduled runs have no base branch, so there `new` acts like `any`: fail on any stale or unreachable
   dependency. `never`: report only.
+- **fail-on** `changes` (as in the example): pull requests work like `new`. Other runs fail only on news: a
+  dependency's repo that became stale or unreachable since the last run, or a registry that couldn't be asked.
+  The report starts with "What changed since the last run". A repo that was already stale last week stays
+  quiet, so a failed weekly run always means something new.
+  - The history travels between runs as an artifact named `repo-health-history-<build file>`, kept 90 days.
+    Only runs on the default branch save it. It needs `actions: read` in the workflow's permissions.
+  - The first run (or one after more than 90 days without runs, or without `actions: read`) has no history:
+    it fails on anything stale or unreachable, like `any`, and says why in a warning. Later runs fail only on news.
 - Other inputs: `months` (default 6), `anthropic-api-key` (optional, e.g. `${{ secrets.ANTHROPIC_API_KEY }}`,
   for Claude's verdicts), `github-token` (default: the run's built-in token), `comment` (`"false"` to skip it).
 - One build file per step: add a step for each.
