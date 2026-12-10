@@ -57,6 +57,12 @@ final class Dependencies {
     /** What a build file lists. ecosystem: "npm" or "maven". unread: entries that could not be read at all. */
     record Parsed(String ecosystem, List<Dependency> deps, List<Unmapped> unread) {}
 
+    /** The registry could not be asked (outage, timeout), as opposed to answering "not found" or "not on GitHub". */
+    static boolean lookupFailed(Unmapped u) {
+        // shortcut: every lookup error reason contains "error: " (npm, PyPI, Maven Central, map()); a flag on Resolution if that changes
+        return u.reason().contains("error: ");
+    }
+
     /** The form two names are compared in: Python's normalized name, otherwise lower case. */
     static String key(String ecosystem, String name) {
         return ecosystem.equals("pypi") ? PythonFiles.normalize(name) : name.toLowerCase(Locale.ROOT);

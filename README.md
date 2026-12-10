@@ -237,8 +237,11 @@ jobs:
   result still work.
 - The action builds this tool on each run, which takes about a minute. It sets up Java 21, which later
   steps in the same job then use too: run it in its own job (as above) or set up your Java again after it.
-- This repository must be public for other people's repos to use the action. While it is private, it
-  works only from its owner's own repos, after allowing it under Settings → Actions → General → Access.
+- This repository must be public for other people's repos, or any public repo, to use the action. While
+  it is private, it works only from its owner's other *private* repos, after allowing it under
+  Settings → Actions → General → Access.
+- If the registry (npm, PyPI or Maven Central) can't be reached, the dependencies it couldn't look up are
+  listed in the report and the run fails, rather than passing without checking them.
 - `.github/workflows/action-self-test.yml` runs the action on this project's own `build.gradle.kts`.
 
 ## Scheduled run with GitHub Actions

@@ -149,4 +149,28 @@ class MainTest {
                 "a new dependency on an already-used stale repo still adds a stale dependency");
         assertFalse(Main.failsOnNew(report, m, Set.of()));
     }
+
+    @Test
+    void markdownSaysOneDay() {
+        Checker.Report report = new Checker.Report(List.of(checked("o/r", 1, null)), 0, null);
+        String md = Main.markdown("pom.xml", report, 6, mapping("o/r", "a"), null);
+        assertTrue(md.contains("(1 day)"), md);
+    }
+
+    /** A registry that could not be reached must not let the run pass. */
+    @Test
+    void lookupErrorsFailTheRun() {
+        Checker.Report fine = new Checker.Report(List.of(checked("o/fresh", 5, null)), 0, null);
+        Dependencies.Mapping outage = new Dependencies.Mapping(Map.of("o/fresh", List.of(dep("g:fresh", false))),
+                List.of(new Dependencies.Unmapped(dep("g:down", false), "Maven Central error: 503"),
+                        new Dependencies.Unmapped(dep("internal-lib", false), "not found on Maven Central")));
+        assertTrue(Main.failsOnAny(fine, outage));
+        assertFalse(Main.failsOnAny(fine, mapping("o/fresh", "g:fresh")), "not found is not an error");
+        assertTrue(Main.failsOnNew(fine, outage, Set.of("g:down")), "a new dependency that could not be looked up");
+        assertFalse(Main.failsOnNew(fine, outage, Set.of("internal-lib")));
+
+        String md = Main.markdown("pom.xml", fine, 6, outage, Set.of("g:down"));
+        assertTrue(md.contains("**1 dependency added in this change comes from a stale or unreachable repo.**"), md);
+        assertTrue(md.contains("**1 dependency could not be looked up**"), md);
+    }
 }

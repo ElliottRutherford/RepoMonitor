@@ -138,7 +138,8 @@ public class Main {
             if (baselineFile != null) newNames = newSince(depsFile, baselineFile);
             if (targets.isEmpty() && markdown) {   // nothing to check is a result, not an error, in CI
                 System.out.print(markdown(depsFile.toString(), new Checker.Report(List.of(), 0, null), months, npm, newNames));
-                System.exit(0);
+                System.exit(!failOn.equals("changes") && failsWithoutHistory(failOn, new Checker.Report(List.of(), 0, null),
+                        npm, newNames) ? 1 : 0);   // e.g. the registry was down for every dependency
             }
         }
         if (targets.isEmpty()) usageError("Give at least one repo (owner/name) or owner/*.");
@@ -192,9 +193,7 @@ public class Main {
         } else {
             print(report, months, changes, npm);
         }
-        boolean problem = failOnChanges ? worse
-                : failOn.equals("new") && newNames != null ? failsOnNew(report, npm, newNames)
-                : report.stale() > 0 || report.errors() > 0;
+        boolean problem = failOnChanges ? worse : failsWithoutHistory(failOn, report, npm, newNames);
         System.exit(problem ? 1 : 0);
     }
 
@@ -252,9 +251,21 @@ public class Main {
         }
     }
 
+    /** --fail-on any or new (new needs a baseline, else it acts like any). */
+    private static boolean failsWithoutHistory(String failOn, Checker.Report report, Dependencies.Mapping deps,
+                                               Set<String> newNames) {
+        return failOn.equals("new") && newNames != null ? failsOnNew(report, deps, newNames) : failsOnAny(report, deps);
+    }
+
+    /** --fail-on any: a repo is stale or could not be checked. */
+    static boolean failsOnAny(Checker.Report report, Dependencies.Mapping deps) {
+        return report.stale() > 0 || report.errors() > 0
+               || deps != null && deps.unmapped().stream().anyMatch(Dependencies::lookupFailed);
+    }
+
     /** --fail-on new: a dependency added since the baseline comes from a stale or unreachable repo. */
     static boolean failsOnNew(Checker.Report report, Dependencies.Mapping deps, Set<String> newNames) {
-        return report.results().stream()
+        return newLookupFailures(deps, newNames) > 0 || report.results().stream()
                 .filter(r -> r.stale() || r.health() == null)
                 .anyMatch(r -> deps.repos().getOrDefault(r.repo(), List.of()).stream()
                         .anyMatch(d -> newNames.contains(d.name())));
@@ -317,11 +328,17 @@ public class Main {
         Dependencies.Mapping m = deps == null ? new Dependencies.Mapping(Map.of(), List.of()) : deps;
         StringBuilder md = new StringBuilder("## Dependency health: `" + file + "`\n\n");
         List<Checker.Result> results = new ArrayList<>(report.results());
+        long lookupErrors = m.unmapped().stream().filter(Dependencies::lookupFailed).count();
+        if (lookupErrors > 0) {
+            md.append("**").append(lookupErrors).append(lookupErrors == 1 ? " dependency" : " dependencies")
+                    .append(" could not be looked up** (registry error, listed below), so ")
+                    .append(lookupErrors == 1 ? "its repo was" : "their repos were").append(" not checked.\n\n");
+        }
         if (results.isEmpty()) {
             md.append("No dependencies with a GitHub repository to check.\n");
         } else {
             if (newNames != null) {
-                long added = results.stream().filter(r -> r.stale() || r.health() == null)
+                long added = newLookupFailures(m, newNames) + results.stream().filter(r -> r.stale() || r.health() == null)
                         .flatMap(r -> m.repos().getOrDefault(r.repo(), List.of()).stream())
                         .filter(d -> newNames.contains(d.name())).count();
                 md.append(added == 0 ? "No dependency added in this change comes from a stale or unreachable repo.\n\n"
@@ -344,7 +361,7 @@ public class Main {
                         .map(d -> cell(d.name()) + (d.dev() ? " (dev)" : "")
                                   + (newNames != null && newNames.contains(d.name()) ? " **(new)**" : ""))
                         .toList());
-                String upkeep = h == null ? "" : h.lastActivity().at().toLocalDate() + " (" + h.daysSinceActivity() + " days)";
+                String upkeep = h == null ? "" : h.lastActivity().at().toLocalDate() + " (" + h.daysSinceActivity() + (h.daysSinceActivity() == 1 ? " day)" : " days)");
                 List<String> note = new ArrayList<>();
                 if (h == null) note.add(cell(r.error()));
                 if (r.verdict() != null) note.add("AI: " + cell(r.verdict()));
@@ -377,6 +394,12 @@ public class Main {
                 .append("Stale: no commit, release, merged PR or maintainer reply by a person in ").append(months)
                 .append(" months.</sub>\n");
         return md.toString();
+    }
+
+    /** Dependencies added since the baseline whose registry could not be asked. */
+    private static long newLookupFailures(Dependencies.Mapping deps, Set<String> newNames) {
+        return deps.unmapped().stream()
+                .filter(u -> Dependencies.lookupFailed(u) && newNames.contains(u.dependency().name())).count();
     }
 
     /** Table order: new problems, then stale, then unreachable, then active. */
