@@ -1,8 +1,15 @@
 package repomonitor;
 
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -56,6 +63,94 @@ class NpmRegistryTest {
         assertEquals("Owner/Repo", NpmRegistry.repoFromUrl("https://github.com/Owner/Repo.git"));
         for (String url : List.of("https://gitlab.com/o/r", "", "not a url", "https://github.com/o", "gitlab:o/r")) {
             assertNull(NpmRegistry.repoFromUrl(url), url);
+        }
+    }
+
+    // ---------- lookups against a fake npm registry ----------
+
+    private HttpServer server;
+    private final List<String> requested = new CopyOnWriteArrayList<>();
+
+    @AfterEach
+    void stop() {
+        if (server != null) server.stop(0);
+    }
+
+    private NpmRegistry fakeRegistry() throws Exception {
+        Map<String, String> bodies = Map.of(
+                "/express/latest", "{\"repository\":{\"type\":\"git\",\"url\":\"git+https://github.com/expressjs/express.git\"}}",
+                "/@babel%2Fcore/latest", "{\"repository\":{\"url\":\"https://github.com/babel/babel.git\",\"directory\":\"packages/babel-core\"}}",
+                "/@babel%2Fparser/latest", "{\"repository\":{\"url\":\"https://github.com/babel/babel.git\",\"directory\":\"packages/babel-parser\"}}",
+                "/bare/latest", "{\"name\":\"bare\"}",
+                "/lab/latest", "{\"repository\":\"https://gitlab.com/o/r\"}",
+                "/strings/latest", "{\"repository\":\"github:o/strings\"}");
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getRawPath();
+            requested.add(path);
+            int status = path.equals("/flaky/latest") ? 500 : bodies.containsKey(path) ? 200 : 404;
+            byte[] bytes = bodies.getOrDefault(path, "{\"error\":\"nope\"}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        return new NpmRegistry("http://127.0.0.1:" + server.getAddress().getPort());
+    }
+
+    private static Map<String, String> reasons(NpmRegistry.Mapping m) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (NpmRegistry.Unmapped u : m.unmapped()) out.put(u.dependency().name(), u.reason());
+        return out;
+    }
+
+    @Test
+    void mapsEachKindOfPackage() throws Exception {
+        NpmRegistry npm = fakeRegistry();
+        NpmRegistry.Mapping m = npm.map(List.of(dep("express", "^4", false), dep("@babel/core", "^7", true),
+                dep("gone", "1", false), dep("@babel/parser", "^7", true), dep("bare", "1", false),
+                dep("lab", "1", false), dep("flaky", "1", false), dep("strings", "1", false)));
+        assertEquals(List.of("expressjs/express", "babel/babel", "o/strings"), List.copyOf(m.repos().keySet()));
+        assertEquals("@babel/core, @babel/parser (dev)", m.label("babel/babel"));
+        assertEquals("express", m.label("expressjs/express"));
+        assertEquals("", m.label("nobody/here"));
+        assertEquals(Map.of("gone", "not found on npm", "bare", "no repository listed",
+                "lab", "repository not on GitHub: gitlab.com", "flaky", "npm registry error: 500"), reasons(m));
+        assertEquals(List.of("gone", "bare", "lab", "flaky"), List.copyOf(reasons(m).keySet()), "file order");
+        assertEquals(8, m.packageCount());
+        assertTrue(requested.contains("/@babel%2Fcore/latest"), "scoped names are sent as @scope%2Fname");
+    }
+
+    @Test
+    void directSpecsSkipTheRegistry() throws Exception {
+        NpmRegistry npm = fakeRegistry();
+        NpmRegistry.Mapping m = npm.map(List.of(dep("x", "github:o/x", false), dep("y", "o/y#v1", false),
+                dep("z", "git+https://github.com/o/z.git", false), dep("l", "file:../l", false),
+                dep("w", "workspace:*", true), dep("t", "https://example.com/t.tgz", false),
+                dep("g", "git+https://gitlab.com/o/g.git", false), dep("al", "npm:express@^4", false)));
+        assertEquals(List.of("o/x", "o/y", "o/z", "expressjs/express"), List.copyOf(m.repos().keySet()));
+        assertEquals("al", m.label("expressjs/express"));
+        assertEquals(Map.of("l", "local or non-registry dependency", "w", "local or non-registry dependency",
+                "t", "local or non-registry dependency", "g", "local or non-registry dependency"), reasons(m));
+        assertEquals(List.of("/express/latest"), requested, "only the alias goes to the registry");
+    }
+
+    @Test
+    void scopedAliasLooksUpTheRealName() throws Exception {
+        NpmRegistry npm = fakeRegistry();
+        NpmRegistry.Mapping m = npm.map(List.of(dep("core", "npm:@babel/core@7", false)));
+        assertEquals(List.of("babel/babel"), List.copyOf(m.repos().keySet()));
+        assertEquals(List.of("/@babel%2Fcore/latest"), requested);
+    }
+
+    @Test
+    void unreachableRegistryMapsNothingAndThrowsNothing() throws Exception {
+        NpmRegistry npm = new NpmRegistry("http://127.0.0.1:1");
+        NpmRegistry.Mapping m = npm.map(List.of(dep("a", "1", false), dep("b", "2", true)));
+        assertTrue(m.repos().isEmpty());
+        assertEquals(2, m.unmapped().size());
+        for (NpmRegistry.Unmapped u : m.unmapped()) {
+            assertTrue(u.reason().startsWith("npm registry error:"), u.reason());
         }
     }
 
