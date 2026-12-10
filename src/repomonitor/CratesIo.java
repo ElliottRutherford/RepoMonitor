@@ -16,8 +16,7 @@ final class CratesIo {
     /** crates.io asks API clients to name themselves and how to reach their maker. */
     static final String USER_AGENT = "repo-health-monitor (https://github.com/ElliottRutherford/RepoMonitor)";
 
-    private static final Object SLOT_LOCK = new Object();
-    private static long nextStart = System.nanoTime();   // shared by every lookup thread of the process
+    private static final Pacer PACER = new Pacer();   // shared by every lookup thread of the process
 
     private final String base;
     private final Duration gap;
@@ -49,7 +48,7 @@ final class CratesIo {
         }
         HttpResponse<String> response;
         try {
-            waitForSlot();
+            PACER.await(gap);
             response = http.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(20))
                     .header("Accept", "application/json").header("User-Agent", USER_AGENT).build(),
                     HttpResponse.BodyHandlers.ofString());
@@ -76,16 +75,5 @@ final class CratesIo {
         }
         if (repository.isEmpty()) return Resolution.none("no repository listed");
         return Resolution.none("repository not on GitHub: " + NpmRegistry.hostOf(repository));
-    }
-
-    /** Blocks until this request's turn: starts are at least gap apart across all threads. */
-    private void waitForSlot() throws InterruptedException {
-        long start;
-        synchronized (SLOT_LOCK) {
-            start = Math.max(System.nanoTime(), nextStart);
-            nextStart = start + gap.toNanos();
-        }
-        long wait = start - System.nanoTime();
-        if (wait > 0) Thread.sleep(Duration.ofNanos(wait));
     }
 }
