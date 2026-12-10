@@ -1,6 +1,6 @@
 # Remember results between CI runs — design
 
-Status: awaiting the user's approval.
+Approved by the user on 2026-12-10.
 
 ## Why
 A scheduled run (say weekly on main) with `fail-on: any` fails every week for the same old stale dependency,
