@@ -37,6 +37,19 @@ class DependenciesTest {
     }
 
     @Test
+    void reportsEachFinishedLookupIncludingFailures() throws Exception {
+        List<Integer> done = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<Dependencies.Dependency> deps = new java.util.ArrayList<>();
+        for (int i = 0; i < 20; i++) deps.add(dep("d" + i, "1", false));
+        Dependencies.map(deps, List.of(), d -> {
+            if (d.name().equals("d3")) throw new IllegalStateException("kaput");
+            return Dependencies.Resolution.repo("o/" + d.name());
+        }, done::add);
+        assertEquals(20, done.size());
+        assertEquals(java.util.stream.IntStream.rangeClosed(1, 20).boxed().toList(), done.stream().sorted().toList());
+    }
+
+    @Test
     void anUnexpectedExceptionOnlyAffectsItsDependency() throws Exception {
         Dependencies.Mapping m = Dependencies.map(List.of(dep("boom", "1", false), dep("ok", "1", false)), List.of(),
                 d -> {

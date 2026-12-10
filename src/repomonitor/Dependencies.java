@@ -15,7 +15,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.IntConsumer;
 
 /** A project's dependencies, read from its build file, and the GitHub repositories behind them. */
 final class Dependencies {
@@ -66,10 +68,25 @@ final class Dependencies {
      */
     static Mapping map(List<Dependency> deps, List<Unmapped> unread, Function<Dependency, Resolution> resolve)
             throws InterruptedException {
+        return map(deps, unread, resolve, done -> {});
+    }
+
+    /** As map(), and calls progress with the number of lookups finished so far (from the lookup threads). */
+    static Mapping map(List<Dependency> deps, List<Unmapped> unread, Function<Dependency, Resolution> resolve,
+                       IntConsumer progress) throws InterruptedException {
         ExecutorService pool = Executors.newFixedThreadPool(PARALLEL);
+        AtomicInteger finished = new AtomicInteger();
         try {
             List<Callable<Resolution>> jobs = new ArrayList<>();
-            for (Dependency d : deps) jobs.add(() -> resolve.apply(d));
+            for (Dependency d : deps) {
+                jobs.add(() -> {
+                    try {
+                        return resolve.apply(d);
+                    } finally {
+                        progress.accept(finished.incrementAndGet());
+                    }
+                });
+            }
             List<Future<Resolution>> done = pool.invokeAll(jobs);
             Map<String, List<Dependency>> repos = new LinkedHashMap<>();
             List<Unmapped> unmapped = new ArrayList<>(unread);
@@ -128,8 +145,13 @@ final class Dependencies {
 
     /** Finds the GitHub repository of everything read: npm on the npm registry, the rest on Maven Central. */
     static Mapping lookUp(Parsed p) throws InterruptedException {
+        return lookUp(p, done -> {});
+    }
+
+    /** As lookUp(), reporting progress like map(). */
+    static Mapping lookUp(Parsed p, IntConsumer progress) throws InterruptedException {
         Function<Dependency, Resolution> resolve = p.ecosystem().equals("npm")
                 ? new NpmRegistry()::resolve : new MavenCentral()::resolve;
-        return map(p.deps(), p.unread(), resolve);
+        return map(p.deps(), p.unread(), resolve, progress);
     }
 }

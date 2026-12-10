@@ -170,6 +170,7 @@ public class App extends Application {
 
     private Task<Checker.Report> running;
     private Label status;
+    private ProgressBar progress;   // shared by checks and dependency lookups
     private Guide guide;   // created in start(), once the app can open links
 
     /** Filled in by "Try an example": a mix of active and stale repos, one with an active fork. */
@@ -471,7 +472,7 @@ public class App extends Application {
         main.setPadding(new Insets(16));
 
         // ---------- status bar ----------
-        ProgressBar progress = new ProgressBar(0);
+        progress = new ProgressBar(0);
         progress.setVisible(false);
         Button cancel = new Button("Cancel");
         cancel.getStyleClass().add("secondary");
@@ -487,6 +488,10 @@ public class App extends Application {
         // ---------- run ----------
         run.setOnAction(e -> {
             if (running != null) return;
+            if (npmLookupRunning) {   // the lookup still needs the status line and progress bar
+                status.setText("Still looking up dependencies. Run the check when that finishes.");
+                return;
+            }
             Set<String> unique = new LinkedHashSet<>();   // keeps order, drops duplicates
             List<String> invalid = new ArrayList<>();
             for (String s : repoInput.getText().split("[,\\s]+")) {
@@ -821,18 +826,28 @@ public class App extends Application {
             return;
         }
         String eco = parsed.ecosystem();
-        status.setText("Looking up " + deps.size() + " " + eco + " " + Dependencies.noun(eco, deps.size()) + "…");
+        int total = deps.size();
+        String noun = Dependencies.noun(eco, total);
+        status.setText("Looking up " + total + " " + eco + " " + noun + "…");
+        progress.setProgress(0);
+        progress.setVisible(total > 0);
         npmLookupRunning = true;
         Thread lookup = new Thread(() -> {
             try {
-                Dependencies.Mapping m = Dependencies.lookUp(parsed);
+                Dependencies.Mapping m = Dependencies.lookUp(parsed, done -> Platform.runLater(() -> {
+                    if ((double) done / total < progress.getProgress()) return;   // updates can arrive out of order
+                    progress.setProgress((double) done / total);
+                    status.setText("Looking up " + done + " of " + total + " " + eco + " " + noun + "…");
+                }));
                 Platform.runLater(() -> {
                     npmLookupRunning = false;
+                    progress.setVisible(false);
                     showNpmMapping(m, eco, repoInput);
                 });
             } catch (InterruptedException ex) {
                 Platform.runLater(() -> {
                     npmLookupRunning = false;
+                    progress.setVisible(false);
                     status.setText("Dependency lookup interrupted.");
                 });
             }
