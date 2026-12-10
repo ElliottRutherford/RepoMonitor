@@ -7,6 +7,9 @@ every pull request as a GitHub Action.
 
 ![The desktop app after checking a Maven project's dependencies: two active repos, one stale (no upkeep since 2013), two archived](docs/screenshot.png)
 
+**Download:** [the Windows app](https://github.com/ElliottRutherford/RepoMonitor/releases/latest) (a zip with
+its own Java; unzip it and run `Repo Health Monitor.exe`). Or [use it in your repo's CI](#use-it-in-your-repos-ci-github-action).
+
 ## What counts as "stale"
 A repo is **active** if a person did any of these within the window:
 - a commit to the default branch
