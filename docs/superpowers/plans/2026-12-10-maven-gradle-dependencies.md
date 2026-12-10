@@ -30,7 +30,7 @@
 1. A `pom.xml` with an XXE payload (`<!DOCTYPE … SYSTEM "file:///…">`): it is rejected or ignored and never resolved. *(Task 2 test)*
 2. Braces and `//` inside strings or comments in a Gradle file (`"a{b"`, `// }`): block detection isn't thrown off. *(Task 3 test)*
 3. A catalog alias with dashes or underscores (`junit-jupiter`, `jackson_core`) matches `libs.junit.jupiter` / `libs.jackson.core`. *(Task 3 test)*
-4. A POM whose `<scm>` points to GitLab while its parent points to GitHub: the reason uses the first host found, and the parent is still tried first. *(Task 4 test)*
+4. A POM whose `<scm>` points to GitLab while its parent points to GitHub: the parent chain is still followed (finding the GitHub repo); only with no GitHub link anywhere does the reason name the first host found. *(Task 4 test)*
 5. `maven-metadata.xml` that has `<latest>` but no `<release>` (snapshots only): `<latest>` is used. *(Task 4 test)*
 
 ---
@@ -50,7 +50,7 @@
   - `record Mapping(Map<String, List<Dependency>> repos, List<Unmapped> unmapped)`, with `packageCount()` and `label(repo)` as today.
   - `record Resolution(String repo, String reason)`, with `static Resolution repo(String)` and `static Resolution none(String reason)`.
   - `record Parsed(String ecosystem, List<Dependency> deps, List<Unmapped> unread)`. `ecosystem` is `"npm"` or `"maven"`.
-  - `static Mapping map(List<Dependency> deps, List<Unmapped> unread, Function<Dependency, Resolution> resolve) throws InterruptedException`. It runs 8 at a time. `unread` comes first in `unmapped`, followed by failed lookups in file order. An exception thrown inside `resolve` becomes `none(<errorPrefix> + message)`; see Task 4.
+  - `static Mapping map(List<Dependency> deps, List<Unmapped> unread, Function<Dependency, Resolution> resolve) throws InterruptedException`. It runs 8 at a time. `unread` comes first in `unmapped`, followed by failed lookups in file order. Resolvers handle their own network errors; an unexpected exception inside `resolve` becomes `none("lookup error: " + message)`.
   - `static Parsed read(Path file) throws IOException`. It dispatches on the file name; in this task only `package.json` is supported. Anything else throws `IllegalArgumentException("Not a supported build file (use package.json, pom.xml, build.gradle(.kts) or libs.versions.toml)")`. It keeps the UTF-8 message from `NpmRegistry.read`.
   - `static Mapping lookUp(Parsed p) throws InterruptedException`: npm uses `new NpmRegistry()::resolve`.
 - `NpmRegistry` keeps `parse`, `repoFromUrl` and `hostOf`. It gains `Resolution resolve(Dependency)`, which is the old private resolve/lookUp. `map(List<Dependency>)` stays and delegates to `Dependencies.map(deps, List.of(), this::resolve)`. Remove `NpmRegistry.read`.
