@@ -119,7 +119,7 @@ How it works:
 - Only dependency names go to npm, PyPI, Maven Central, crates.io, RubyGems, Packagist, NuGet or a Go module's own domain; your GitHub token
   never does.
 - Dependencies that can't be checked are listed with the reason, for example `not found on npm`,
-  `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `not found on RubyGems`, `not found on Packagist`, `not found on NuGet`, `no repository listed`, `repository not on GitHub: <host>`,
+  `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `not found on RubyGems`, `not found on Packagist`, `not found on NuGet`, `no repository listed`, `GitHub link isn't a repo: <link>`, `repository not on GitHub: <host>`,
   `local or non-registry dependency`, `name set by a variable` or
   `not a Maven dependency this tool can read` (such as `project(":core")` or `files(...)`).
 

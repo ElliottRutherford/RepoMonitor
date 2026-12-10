@@ -144,4 +144,9 @@ class CratesIoTest {
         assertEquals("GitHub link isn't a repo: https://github.com/rust-lang", NpmRegistry.notOnGitHub("https://github.com/rust-lang"));
         assertEquals("repository not on GitHub: gitlab.com", NpmRegistry.notOnGitHub("https://gitlab.com/o/r"));
     }
+
+    @Test
+    void notOnGitHubDropsControlCharacters() {
+        assertEquals("GitHub link isn't a repo: https://github.com/o[2J", NpmRegistry.notOnGitHub("https://github.com/o\u001b[2J"));
+    }
 }

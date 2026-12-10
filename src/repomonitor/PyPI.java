@@ -86,18 +86,21 @@ final class PyPI {
         List<String> order = new ArrayList<>(labelled);
         order.addAll(others);
         if (!homePage.isBlank()) order.add(homePage.strip());
-        String firstHost = null;
+        String firstReason = null;
         for (String url : order) {
             String host = NpmRegistry.hostOf(url);
+            // other links (docs, changelog) say nothing about where the code lives
+            boolean source = labelled.contains(url) || url.equals(homePage.strip());
             if (host.equalsIgnoreCase("github.com") || host.equalsIgnoreCase("www.github.com")) {
                 String repo = NpmRegistry.repoFromUrl(url);
                 if (repo != null && !NOT_OWNERS.contains(repo.substring(0, repo.indexOf('/')).toLowerCase(Locale.ROOT))) {
                     return Resolution.repo(repo);
                 }
-            } else if (firstHost == null && (labelled.contains(url) || url.equals(homePage.strip()))) {
-                firstHost = host;   // other links (docs, changelog) say nothing about where the code lives
+                if (repo == null && firstReason == null && source) firstReason = NpmRegistry.notOnGitHub(url);   // an org page
+            } else if (firstReason == null && source) {
+                firstReason = NpmRegistry.notOnGitHub(url);
             }
         }
-        return Resolution.none(firstHost == null ? "no repository listed" : "repository not on GitHub: " + firstHost);
+        return Resolution.none(firstReason == null ? "no repository listed" : firstReason);
     }
 }

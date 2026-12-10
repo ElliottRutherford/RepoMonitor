@@ -180,8 +180,8 @@ final class NpmRegistry {
      */
     static String notOnGitHub(String url) {
         String host = hostOf(url);
-        if (host.equalsIgnoreCase("github.com") || host.equalsIgnoreCase("www.github.com")) {
-            String u = url.strip();
+        if (host.equalsIgnoreCase("github.com")) {   // hostOf drops "www."
+            String u = url.strip().replaceAll("\\p{Cntrl}", "");   // registry text: no terminal control codes
             return "GitHub link isn't a repo: " + (u.length() > 100 ? u.substring(0, 100) + "…" : u);
         }
         return "repository not on GitHub: " + host;

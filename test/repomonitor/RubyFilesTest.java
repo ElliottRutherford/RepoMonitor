@@ -179,4 +179,30 @@ class RubyFilesTest {
         assertEquals("", p.deps().get(0).spec());
         assertEquals("~> 1.0", p.deps().get(1).spec());
     }
+
+    @Test
+    void unclosedHeredocOrCommentKeepsLaterGems() {
+        assertEquals(List.of("rails", "pg"), names(RubyFiles.parse("""
+                $LOAD_PATH <<File.expand_path('lib')
+                gem 'rails'
+                gem 'pg'
+                """)));
+        assertEquals(List.of("a"), names(RubyFiles.parse("""
+                =begin
+                gem 'a'
+                """)));
+    }
+
+    @Test
+    void ifInsideStringsOrKeywordsOpensNothing() {
+        Dependencies.Parsed p = RubyFiles.parse("""
+                group :test do
+                  warn "set X=(if needed)"
+                  foo(if: true)
+                  gem 'rspec'
+                end
+                gem 'prod'
+                """);
+        assertEquals(List.of("rspec(dev)", "prod"), names(p));
+    }
 }

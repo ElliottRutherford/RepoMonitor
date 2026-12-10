@@ -65,7 +65,7 @@ final class JavaBuildFiles {
             return secureXml().parse(new InputSource(new StringReader(text)));
         } catch (SAXException | IOException e) {
             String why = String.valueOf(e.getMessage());
-            if (why.contains("DOCTYPE")) why = "a DOCTYPE isn't allowed";   // refused on purpose: it can reach files and URLs
+            if (why.contains("DOCTYPE is disallowed")) why = "a DOCTYPE isn't allowed";   // refused on purpose: it can reach files and URLs
             throw new IllegalArgumentException("Not a valid " + what + ": " + why);
         }
     }

@@ -27,7 +27,7 @@ final class RubyFiles {
     private static final Pattern ENDS_BLOCK = Pattern.compile(".*\\bend\\)?$");
     private static final Pattern ENDS_DO = Pattern.compile(".*\\bdo(\\s*\\|[^|]*\\|)?$");
     private static final Pattern OPENS =   // also x = if …: an assigned if/case still ends with "end"
-            Pattern.compile("^(if|unless|case|begin|while|until)\\b.*|.*[=(]\\s*(if|unless|case|begin)\\b.*|.*\\bdo(\\s*\\|[^|]*\\|)?$");
+            Pattern.compile("^(if|unless|case|begin|while|until)\\b.*|.*[=(]\\s*(if|unless|case|begin)\\b(?!:).*|.*\\bdo(\\s*\\|[^|]*\\|)?$");
     private static final Pattern MODIFIER = Pattern.compile("\\s(if|unless)\\b");
     private static final Pattern HEREDOC = Pattern.compile("<<[~-]?([\"']?)([A-Za-z_]\\w*)\\1");
     private static final Pattern OPTION = Pattern.compile("(?:\\b(\\w+):(?!:)|:(\\w+)\\s*=>)\\s*");
@@ -51,16 +51,20 @@ final class RubyFiles {
         Deque<Block> blocks = new ArrayDeque<>();
         String[] lines = text.split("\\R");
         for (int i = 0; i < lines.length; i++) {
-            if (lines[i].startsWith("=begin")) {   // a block comment, up to =end
-                while (i + 1 < lines.length && !lines[++i].startsWith("=end")) { }
+            if (lines[i].startsWith("=begin")) {   // a block comment, up to =end (if there is one)
+                int end = closing(lines, i, l -> l.startsWith("=end"));
+                if (end >= 0) i = end;
                 continue;
             }
             String line = PythonFiles.withoutComment(lines[i]).strip();
             Matcher here = HEREDOC.matcher(masked(line));
             if (here.find()) {   // the heredoc's text is a string, up to its closing word
                 String tag = line.substring(here.start(2), here.end(2));
-                while (i + 1 < lines.length && !lines[++i].strip().equals(tag)) { }
-                line = line.substring(0, here.start());
+                int end = closing(lines, i, l -> l.strip().equals(tag));
+                if (end >= 0) {   // no closing word: not a heredoc after all (x <<File…), so nothing is skipped
+                    i = end;
+                    line = line.substring(0, here.start());
+                }
             }
             while (line.endsWith(",") && i + 1 < lines.length) {   // a call continued on the next line
                 line += " " + PythonFiles.withoutComment(lines[++i]).strip();
@@ -68,6 +72,14 @@ final class RubyFiles {
             handle(line, blocks, deps, unread);
         }
         return new Parsed("rubygems", deps, unread);
+    }
+
+    /** The first line after start that closes, or -1 if none does. */
+    private static int closing(String[] lines, int start, java.util.function.Predicate<String> closes) {
+        for (int j = start + 1; j < lines.length; j++) {
+            if (closes.test(lines[j])) return j;
+        }
+        return -1;
     }
 
     private static void handle(String line, Deque<Block> blocks, List<Dependency> deps, List<Unmapped> unread) {
@@ -108,7 +120,7 @@ final class RubyFiles {
                 case "github" -> new Block(null, null, null, value, false);
                 default -> new Block(null, null, null, null, true);
             });
-        } else if (OPENS.matcher(line).matches()) {
+        } else if (OPENS.matcher(masked(line)).matches()) {   // "if" inside a string opens nothing
             blocks.push(Block.PLAIN);
         } else {
             return false;

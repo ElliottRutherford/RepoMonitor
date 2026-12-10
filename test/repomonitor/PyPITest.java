@@ -126,4 +126,11 @@ class PyPITest {
                 "git+https://github.com/psf/black@24.1.0#egg=black", false)).repo());
         assertEquals(List.of(), requested);
     }
+
+    @Test
+    void gitHubOrgLink() throws Exception {
+        PyPI p = pypi();
+        pkg("org-only", "{\"Source\": \"https://github.com/org\"}", null);
+        assertEquals("GitHub link isn't a repo: https://github.com/org", resolve(p, "org-only").reason());
+    }
 }

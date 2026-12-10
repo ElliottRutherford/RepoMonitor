@@ -42,6 +42,10 @@ class GoModulesTest {
                 exchange.close();
                 return;
             }
+            if ("drop".equals(body)) {   // the connection closes with no answer: an I/O error for the client
+                exchange.close();
+                return;
+            }
             if (body != null && body.startsWith("delay:")) {   // a slow page: a second lookup arrives meanwhile
                 body = body.substring(6);
                 try { Thread.sleep(300); } catch (InterruptedException e) { /* server stopping */ }
@@ -276,5 +280,25 @@ class GoModulesTest {
         assertEquals(Dependencies.Resolution.repo("o/x"), b.get());
         pool.shutdown();
         assertEquals(1, requested.size(), requested.toString());
+    }
+
+    @Test
+    void anUnreachableHostFailsOnce() throws Exception {
+        GoModules g = go();
+        pages.put("/ex.org/net", "drop");
+        pages.put("/ex.org/sys", "drop");
+        Dependencies.Resolution first = resolve(g, "ex.org/net");
+        assertTrue(first.reason().startsWith("Go lookup error: "), first.reason());
+        int requests = requested.size();
+        Dependencies.Resolution second = resolve(g, "ex.org/sys");
+        assertTrue(second.reason().startsWith("Go lookup error: "), second.reason());
+        assertEquals(requests, requested.size(), "the second module on a failed host made a request");
+    }
+
+    @Test
+    void gitHubOrgLinkInTags() throws Exception {
+        GoModules g = go();
+        pages.put("/ex.org/g", imp("ex.org/g", "https://github.com/org"));
+        assertEquals("GitHub link isn't a repo: https://github.com/org", resolve(g, "ex.org/g").reason());
     }
 }

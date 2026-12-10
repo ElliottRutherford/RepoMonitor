@@ -73,7 +73,9 @@ final class GoModules {
             status = response.status();
         } catch (IOException | IllegalArgumentException e) {
             String why = e.getMessage() == null || e.getMessage().isBlank() ? e.getClass().getSimpleName() : e.getMessage();
-            return Dependencies.Resolution.none("Go lookup error: " + why);
+            Dependencies.Resolution r = Dependencies.Resolution.none("Go lookup error: " + why);
+            byPrefix.put(host, r);   // the host is down or unreachable: its other modules fail at once, not one timeout each
+            return r;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return Dependencies.Resolution.none("Go lookup error: interrupted");
@@ -114,6 +116,7 @@ final class GoModules {
         Matcher mirror = Pattern.compile("^https://go\\.googlesource\\.com/([\\w.-]+?)(\\.git)?/?$").matcher(imp[2]);
         if (mirror.matches()) return Dependencies.Resolution.repo("golang/" + mirror.group(1));   // official GitHub mirror
         String host = imp[2].replaceFirst("^[a-z+]+://", "").split("[/:]", 2)[0];   // the page's text, not trusted as a URI
+        if (host.equalsIgnoreCase("github.com")) return Dependencies.Resolution.none(NpmRegistry.notOnGitHub(imp[2]));
         return Dependencies.Resolution.none("repository not on GitHub: " + host);
     }
 
