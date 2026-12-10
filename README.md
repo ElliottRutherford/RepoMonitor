@@ -46,6 +46,25 @@ a row for **Open active fork**); all of them are listed in the report, which Cla
 command line prints them under each stale repo. Forks are only looked up for stale repos, at 1 to 6 extra
 GitHub API calls each. Untick **Suggest active forks of stale repos**, or pass `--no-fork-search`, to skip it.
 
+## Check a project's npm dependencies
+Point it at a `package.json` and it checks the GitHub repo behind each direct dependency, so you see which
+of your dependencies nobody maintains anymore.
+
+- **Desktop app:** **Load package.json…** next to "Load from file…". The repos are added to the list, a
+  **Package** column shows which package each repo came from, and a dialog lists any package it couldn't map.
+- **Command line:** `--npm path/to/package.json`, alone or with other targets. It prints a summary such as
+  `npm: 42 packages, 38 mapped to 35 repos, 4 not mapped:` before the check, and the package names after each repo.
+
+How it works:
+- Only direct `dependencies` and `devDependencies` are read, not `package-lock.json`.
+- Each package is looked up at `registry.npmjs.org/<name>/latest`, and its `repository` field gives the
+  GitHub repo. Dependencies that already point at GitHub (`github:owner/repo`, `owner/repo#tag`, a github.com
+  git URL) need no lookup. Packages from one monorepo (such as `@babel/*`) are checked once.
+- Only package names go to npm; your GitHub token never does.
+- Packages that can't be checked are listed with the reason: `not found on npm`, `no repository listed`,
+  `repository not on GitHub: <host>`, `local or non-registry dependency` (`file:`, `workspace:`, tarballs,
+  other git hosts) or `npm registry error: …`.
+
 ## Claude's assessment (optional)
 For each **stale** repo, Claude Opus 5.5 (`claude-opus-5-5`) reads the facts the app collected and
 answers ABANDONED, FINISHED or SLOW-MOVING with two or three sentences of reasons. Active repos are not
