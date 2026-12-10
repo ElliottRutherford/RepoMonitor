@@ -28,6 +28,20 @@ class DependenciesTest {
     }
 
     @Test
+    void ignoresAByteOrderMark(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("requirements.txt"), "﻿requests==2.0\n");
+        assertEquals(List.of(dep("requests", "==2.0", false)), Dependencies.read(dir.resolve("requirements.txt")).deps());
+    }
+
+    @Test
+    void otherRequirementsFileNames(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("dev-requirements.txt"), "pytest\n");
+        Files.writeString(dir.resolve("prod_requirements.txt"), "flask\n");
+        assertEquals(List.of(dep("pytest", "", true)), Dependencies.read(dir.resolve("dev-requirements.txt")).deps());
+        assertEquals(List.of(dep("flask", "", false)), Dependencies.read(dir.resolve("prod_requirements.txt")).deps());
+    }
+
+    @Test
     void dispatchesPython(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("Requirements-Dev.txt"), "pytest\n");
         Files.writeString(dir.resolve("requirements.txt"), "flask\n");

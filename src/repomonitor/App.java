@@ -808,7 +808,7 @@ public class App extends Application {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Load dependencies");
         chooser.getExtensionFilters().addAll(
-                new FileChooser.ExtensionFilter("Build files", "package.json", "requirements*.txt", "pyproject.toml",
+                new FileChooser.ExtensionFilter("Build files", "package.json", "*requirements*.txt", "pyproject.toml",
                         "pom.xml", "build.gradle", "build.gradle.kts", "libs.versions.toml"),
                 new FileChooser.ExtensionFilter("All files", "*.*"));
         File file = chooser.showOpenDialog(stage);

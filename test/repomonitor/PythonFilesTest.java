@@ -156,6 +156,21 @@ class PythonFilesTest {
     }
 
     @Test
+    void pyprojectArrayOfTablesEndsTheSection() {
+        Dependencies.Parsed p = PythonFiles.pyproject("""
+                [tool.poetry.dependencies]
+                requests = "^2"
+
+                [[tool.poetry.source]]
+                name = "private"
+                url = "https://pypi.example.com/simple"
+                priority = "supplemental"
+                """);
+        assertEquals(List.of("requests"), names(p));
+        assertEquals(List.of(), unread(p));
+    }
+
+    @Test
     void normalizeLikePyPI() {
         assertEquals("flask-login", PythonFiles.normalize("Flask_Login"));
         assertEquals("flask-login", PythonFiles.normalize("flask.login"));

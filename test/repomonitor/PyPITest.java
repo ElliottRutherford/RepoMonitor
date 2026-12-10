@@ -71,6 +71,16 @@ class PyPITest {
     }
 
     @Test
+    void codeOfConductIsNotTheSource() throws Exception {
+        PyPI p = pypi();
+        pkg("flask", "{\"Code of Conduct\": \"https://github.com/pallets/.github/blob/main/CODE_OF_CONDUCT.md\", "
+                + "\"Source Code\": \"https://github.com/pallets/flask\"}", null);
+        assertEquals("pallets/flask", resolve(p, "flask").repo());
+        pkg("plain", "{\"Code\": \"https://github.com/o/plain\"}", null);
+        assertEquals("o/plain", resolve(p, "plain").repo());
+    }
+
+    @Test
     void anyGitHubLinkThenHomepage() throws Exception {
         PyPI p = pypi();
         pkg("a", "{\"Docs\": \"https://a.example.com\", \"Changelog\": \"https://github.com/o/a/blob/main/CHANGES.md\"}", null);

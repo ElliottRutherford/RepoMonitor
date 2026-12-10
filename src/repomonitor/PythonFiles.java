@@ -87,7 +87,7 @@ final class PythonFiles {
         String[] lines = text.split("\\R");
         for (int i = 0; i < lines.length; i++) {
             String line = withoutComment(lines[i]).strip();
-            if (line.startsWith("[") && !line.startsWith("[[")) {
+            if (line.startsWith("[")) {   // [[array-of-tables]] such as [[tool.poetry.source]] end a section too
                 section = line.replaceAll("[\\[\\]\\s\"]", "");
                 continue;
             }

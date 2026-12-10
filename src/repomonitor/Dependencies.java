@@ -109,7 +109,7 @@ final class Dependencies {
     /** Reads a supported build file, chosen by its name. Throws IllegalArgumentException for anything else. */
     static Parsed read(Path file) throws IOException {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-        boolean requirements = name.startsWith("requirements") && name.endsWith(".txt");
+        boolean requirements = name.contains("requirements") && name.endsWith(".txt");
         if (!requirements && !List.of("package.json", "pyproject.toml", "pom.xml", "build.gradle", "build.gradle.kts",
                 "libs.versions.toml").contains(name)) {
             throw new IllegalArgumentException("Not a supported build file (use package.json, requirements.txt, "
@@ -117,7 +117,7 @@ final class Dependencies {
         }
         String text;
         try {
-            text = Files.readString(file, StandardCharsets.UTF_8);
+            text = Files.readString(file, StandardCharsets.UTF_8).replaceFirst("^\uFEFF", "");   // PowerShell 5.1 writes a BOM
         } catch (MalformedInputException e) {
             throw new IllegalArgumentException("Not a valid " + name + ": it isn't UTF-8 text (save it as UTF-8)");
         }

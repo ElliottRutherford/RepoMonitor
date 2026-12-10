@@ -78,8 +78,8 @@ final class PyPI {
             for (Map.Entry<?, ?> e : links.entrySet()) {
                 if (e.getValue() == null || e.getValue().toString().isBlank()) continue;
                 String label = e.getKey().toString().toLowerCase(Locale.ROOT);
-                boolean source = label.contains("source") || label.contains("repository") || label.contains("code")
-                        || label.equals("github");
+                boolean source = label.contains("source") || label.contains("repository")   // not "Code of Conduct"
+                        || label.equals("code") || label.equals("github");
                 (source ? labelled : others).add(e.getValue().toString().strip());
             }
         }
