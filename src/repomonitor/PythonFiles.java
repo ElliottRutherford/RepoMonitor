@@ -68,6 +68,108 @@ final class PythonFiles {
         }
     }
 
+    // ---------- pyproject.toml ----------
+
+    private static final java.util.Set<String> DEV_GROUPS =
+            java.util.Set.of("dev", "test", "tests", "testing", "lint", "docs", "doc", "typing");
+    private static final Pattern ENTRY = Pattern.compile("^(\"[^\"]+\"|'[^']+'|[\\w.-]+)\\s*=\\s*(.*)$");
+    private static final Pattern TOML_STRING = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"|'([^']*)'");
+    private static final Pattern POETRY_GROUP = Pattern.compile("^tool\\.poetry\\.group\\.([^.]+)\\.dependencies$");
+
+    /**
+     * [project] dependencies and optional-dependencies, [dependency-groups], and Poetry's dependency tables.
+     * shortcut: a line scanner for the TOML these tables use, not a full TOML reader; upgrade if real files break it.
+     */
+    static Parsed pyproject(String text) {
+        List<Dependency> deps = new ArrayList<>();
+        List<Unmapped> unread = new ArrayList<>();
+        String section = "";
+        String[] lines = text.split("\\R");
+        for (int i = 0; i < lines.length; i++) {
+            String line = withoutComment(lines[i]).strip();
+            if (line.startsWith("[") && !line.startsWith("[[")) {
+                section = line.replaceAll("[\\[\\]\\s\"]", "");
+                continue;
+            }
+            Matcher m = ENTRY.matcher(line);
+            if (!m.matches()) continue;
+            StringBuilder value = new StringBuilder(m.group(2));
+            while (unbalanced(value) && i + 1 < lines.length) value.append(' ').append(withoutComment(lines[++i]));
+            entry(section, m.group(1).replaceAll("^[\"']|[\"']$", ""), value.toString().strip(), deps, unread);
+        }
+        return new Parsed("pypi", deps, unread);
+    }
+
+    private static void entry(String section, String key, String value, List<Dependency> deps, List<Unmapped> unread) {
+        if (section.equals("project") && key.equals("dependencies")) {
+            for (String s : strings(value)) pep508(s, false, deps, unread);
+        } else if (section.equals("project.optional-dependencies")) {
+            for (String s : strings(value)) pep508(s, DEV_GROUPS.contains(key.toLowerCase(Locale.ROOT)), deps, unread);
+        } else if (section.equals("dependency-groups")) {
+            for (String s : strings(value.replaceAll("\\{[^}]*\\}", ""))) pep508(s, true, deps, unread);   // skip {include-group}
+        } else {
+            Matcher group = POETRY_GROUP.matcher(section);
+            boolean dev;
+            if (section.equals("tool.poetry.dependencies")) dev = false;
+            else if (section.equals("tool.poetry.dev-dependencies")) dev = true;
+            else if (group.matches()) dev = !group.group(1).equals("main");
+            else return;
+            if (key.equalsIgnoreCase("python")) return;
+            if (!value.startsWith("{")) {
+                List<String> s = strings(value);
+                deps.add(new Dependency(key, s.isEmpty() ? "" : s.get(0), dev));
+            } else if (!inline(value, "git").isEmpty()) {
+                url(key, inline(value, "git"), dev, deps, unread);
+            } else if (!inline(value, "path").isEmpty() || !inline(value, "url").isEmpty()) {
+                unread.add(new Unmapped(new Dependency(key, "", dev), NpmRegistry.NON_REGISTRY));
+            } else {
+                deps.add(new Dependency(key, inline(value, "version"), dev));
+            }
+        }
+    }
+
+    /** The string values in a TOML value, in order. */
+    private static List<String> strings(String value) {
+        List<String> out = new ArrayList<>();
+        Matcher m = TOML_STRING.matcher(value);
+        while (m.find()) out.add(m.group(1) != null ? m.group(1).replace("\\\"", "\"") : m.group(2));
+        return out;
+    }
+
+    /** key's string value in an inline table such as { git = "…", tag = "v1" }, or "". */
+    private static String inline(String table, String key) {
+        Matcher m = Pattern.compile("(?:^|[{,\\s])" + key + "\\s*=\\s*(\"[^\"]*\"|'[^']*')").matcher(table);
+        return m.find() ? m.group(1).substring(1, m.group(1).length() - 1) : "";
+    }
+
+    private static boolean unbalanced(CharSequence value) {
+        int depth = 0;
+        char quote = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (quote != 0) {
+                if (c == '\\' && quote == '"') i++;
+                else if (c == quote) quote = 0;
+            } else if (c == '"' || c == '\'') quote = c;
+            else if (c == '[' || c == '{') depth++;
+            else if (c == ']' || c == '}') depth--;
+        }
+        return depth > 0;
+    }
+
+    private static String withoutComment(String line) {
+        char quote = 0;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (quote != 0) {
+                if (c == '\\' && quote == '"') i++;
+                else if (c == quote) quote = 0;
+            } else if (c == '"' || c == '\'') quote = c;
+            else if (c == '#') return line.substring(0, i);
+        }
+        return line;
+    }
+
     private static void url(String name, String url, boolean dev, List<Dependency> deps, List<Unmapped> unread) {
         if (gitHubRepo(url) != null) deps.add(new Dependency(name, url, dev));
         else unread.add(new Unmapped(new Dependency(name, url, dev), NpmRegistry.NON_REGISTRY));

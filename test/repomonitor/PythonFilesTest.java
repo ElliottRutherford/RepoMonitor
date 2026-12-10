@@ -81,6 +81,80 @@ class PythonFilesTest {
         assertEquals(List.of("pytest(dev)"), names(PythonFiles.requirements("pytest>=8\n", true)));
     }
 
+    // ---------- pyproject.toml ----------
+
+    @Test
+    void pyprojectPep621() {
+        Dependencies.Parsed p = PythonFiles.pyproject("""
+                [build-system]
+                requires = ["setuptools>=61"]
+
+                [project]
+                name = "demo"
+                dependencies = [
+                    "httpx>=0.27",   # client
+                    'rich[jupyter]; python_version >= "3.9"',
+                    # "commented>=1",
+                    "pydantic",
+                ]
+
+                [project.optional-dependencies]
+                test = ["pytest>=8", "coverage"]
+                postgres = ["psycopg[binary]"]
+                docs = [
+                  "mkdocs",
+                ]
+
+                [tool.ruff]
+                line-length = 100
+                """);
+        assertEquals("pypi", p.ecosystem());
+        assertEquals(List.of("httpx", "rich", "pydantic", "pytest(dev)", "coverage(dev)", "psycopg", "mkdocs(dev)"),
+                names(p));
+        assertEquals(List.of(), unread(p));
+    }
+
+    @Test
+    void pyprojectDependencyGroups() {
+        Dependencies.Parsed p = PythonFiles.pyproject("""
+                [project]
+                dependencies = ["click"]
+
+                [dependency-groups]
+                lint = ["ruff"]
+                all = [{include-group = "lint"}, "mypy>=1"]
+                """);
+        assertEquals(List.of("click", "ruff(dev)", "mypy(dev)"), names(p));
+        assertEquals(List.of(), unread(p));
+    }
+
+    @Test
+    void pyprojectPoetry() {
+        Dependencies.Parsed p = PythonFiles.pyproject("""
+                [tool.poetry]
+                name = "demo"
+
+                [tool.poetry.dependencies]
+                python = "^3.11"
+                fastapi = "^0.110"
+                SQLAlchemy = { version = "^2.0", extras = ["asyncio"] }
+                mylib = { git = "https://github.com/o/mylib.git", tag = "v1" }
+                local = { path = "../lib", develop = true }
+
+                [tool.poetry.dev-dependencies]
+                black = "^24"
+
+                [tool.poetry.group.test.dependencies]
+                pytest = "^8"
+
+                [tool.poetry.group.main.dependencies]
+                uvicorn = "*"
+                """);
+        assertEquals(List.of("fastapi", "SQLAlchemy", "mylib", "black(dev)", "pytest(dev)", "uvicorn"), names(p));
+        assertEquals("https://github.com/o/mylib.git", p.deps().get(2).spec());
+        assertEquals(List.of("local -> " + NpmRegistry.NON_REGISTRY), unread(p));
+    }
+
     @Test
     void normalizeLikePyPI() {
         assertEquals("flask-login", PythonFiles.normalize("Flask_Login"));
