@@ -24,7 +24,7 @@ class DependenciesTest {
         Files.writeString(f, "x");
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Dependencies.read(f));
         assertEquals("Not a supported build file (use package.json, requirements.txt, pyproject.toml, Pipfile, pom.xml, "
-                + "build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml or Gemfile)", e.getMessage());
+                + "build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile or composer.json)", e.getMessage());
     }
 
     @Test
@@ -70,6 +70,15 @@ class DependenciesTest {
         Dependencies.Parsed now = new Dependencies.Parsed("cargo", List.of(dep("serde-json", "1", false)), List.of());
         Dependencies.Parsed base = new Dependencies.Parsed("cargo", List.of(dep("serde_json", "1", false)), List.of());
         assertEquals(java.util.Set.of(), Dependencies.newNames(now, base));
+    }
+
+    @Test
+    void dispatchesPhp(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("composer.json"), "{\"require\": {\"monolog/monolog\": \"^3\"}}");
+        Dependencies.Parsed p = Dependencies.read(dir.resolve("composer.json"));
+        assertEquals(new Dependencies.Parsed("packagist", List.of(dep("monolog/monolog", "^3", false)), List.of()), p);
+        assertEquals("package", Dependencies.noun("packagist", 1));
+        assertEquals("packages", Dependencies.noun("packagist", 2));
     }
 
     @Test

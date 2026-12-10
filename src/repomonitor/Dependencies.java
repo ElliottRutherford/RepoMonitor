@@ -87,7 +87,7 @@ final class Dependencies {
 
     /** "packages" for npm, "dependencies" for Maven (singular when count is 1). */
     static String noun(String ecosystem, int count) {
-        if (ecosystem.equals("npm") || ecosystem.equals("pypi")) return count == 1 ? "package" : "packages";
+        if (ecosystem.equals("npm") || ecosystem.equals("pypi") || ecosystem.equals("packagist")) return count == 1 ? "package" : "packages";
         if (ecosystem.equals("go")) return count == 1 ? "module" : "modules";
         if (ecosystem.equals("cargo")) return count == 1 ? "crate" : "crates";
         if (ecosystem.equals("rubygems")) return count == 1 ? "gem" : "gems";
@@ -145,9 +145,9 @@ final class Dependencies {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         boolean requirements = name.contains("requirements") && name.endsWith(".txt");
         if (!requirements && !List.of("package.json", "pyproject.toml", "pipfile", "pom.xml", "build.gradle", "build.gradle.kts",
-                "libs.versions.toml", "go.mod", "cargo.toml", "gemfile").contains(name)) {
+                "libs.versions.toml", "go.mod", "cargo.toml", "gemfile", "composer.json").contains(name)) {
             throw new IllegalArgumentException("Not a supported build file (use package.json, requirements.txt, "
-                    + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml or Gemfile)");
+                    + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile or composer.json)");
         }
         String text;
         try {
@@ -165,6 +165,7 @@ final class Dependencies {
             case "go.mod" -> GoModules.parse(text);
             case "cargo.toml" -> CargoFiles.parse(text);
             case "gemfile" -> RubyFiles.parse(text);
+            case "composer.json" -> PhpFiles.parse(text);
             case "build.gradle", "build.gradle.kts" -> JavaBuildFiles.gradle(text, catalogNear(file));
             default -> throw new IllegalStateException("unreachable: " + name);
         };
