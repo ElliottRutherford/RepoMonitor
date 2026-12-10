@@ -11,7 +11,7 @@ inputs:
   deps:
     description: >-
       Build file to check, relative to the repository root: package.json, requirements*.txt, pyproject.toml,
-      Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml or go.mod. One file per step.
+      Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml, go.mod or Cargo.toml. One file per step.
     required: true
   months:
     description: Stale if no upkeep by a person in this many months (1-120).

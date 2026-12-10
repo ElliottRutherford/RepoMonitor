@@ -57,7 +57,7 @@ GitHub API calls each. Untick **Suggest active forks of stale repos**, or pass `
 Point it at a build file and it checks the GitHub repo behind each direct dependency, so you see which
 of your dependencies nobody maintains anymore. It reads `package.json` (npm), `requirements*.txt` and
 `pyproject.toml` and `Pipfile` (Python), `pom.xml` (Maven), `build.gradle` / `build.gradle.kts` (Gradle),
-`libs.versions.toml` (a Gradle version catalog) and `go.mod` (Go).
+`libs.versions.toml` (a Gradle version catalog), `go.mod` (Go) and `Cargo.toml` (Rust).
 
 - **Desktop app:** **Load dependencies…** next to "Load from file…". The repos are added to the list, a
   **Dependency** column shows which dependency each repo came from, and a dialog lists any it couldn't map.
@@ -89,11 +89,18 @@ How it works:
   `https://<module>?go-get=1` (`google.golang.org/grpc` → `grpc/grpc-go`, `k8s.io/client-go` →
   `kubernetes/client-go`). `golang.org/x/*` modules live on Google's Git server and are checked through
   their official GitHub mirror (`golang/net`); their pull requests happen elsewhere, but every commit counts.
+- **Rust:** `Cargo.toml`'s `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]` are read,
+  including their `[target.<cfg>.…]` and `[workspace.dependencies]` forms; dev and build dependencies are
+  marked `(dev)`. A renamed crate (`package = "…"`) is looked up by its real name, a github.com `git`
+  dependency needs no lookup, and `path` or other-registry dependencies are listed as not checked
+  (`Cargo.lock` and workspace members aren't read: load each member's `Cargo.toml` on its own). Each crate is
+  looked up at `crates.io/api/v1/crates/<name>`, and its `repository` (or a GitHub homepage) gives the repo.
+  crates.io allows one request per second, so crates are looked up one per second: 40 crates take about 40 s.
 - Dependencies from one repo (such as `@babel/*` or the Jackson modules) are checked once.
-- Only dependency names go to npm, PyPI, Maven Central or a Go module's own domain; your GitHub token
+- Only dependency names go to npm, PyPI, Maven Central, crates.io or a Go module's own domain; your GitHub token
   never does.
 - Dependencies that can't be checked are listed with the reason, for example `not found on npm`,
-  `not found on PyPI`, `not found on Maven Central`, `no repository listed`, `repository not on GitHub: <host>`,
+  `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `no repository listed`, `repository not on GitHub: <host>`,
   `local or non-registry dependency`, `name set by a variable` or
   `not a Maven dependency this tool can read` (such as `project(":core")` or `files(...)`).
 

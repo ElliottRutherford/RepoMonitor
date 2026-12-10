@@ -208,7 +208,7 @@ public class App extends Application {
         Hyperlink loadNpm = smallLink("Load dependencies…");
         loadNpm.setOnAction(e -> loadNpmPackages(repoInput));
         loadNpm.setTooltip(tip("Check the GitHub repos behind a project's dependencies: package.json, requirements.txt, "
-                + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml or go.mod."));
+                + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml, go.mod or Cargo.toml."));
         HBox repoHeader = new HBox(6, stepHeader("1", "REPOSITORIES TO CHECK", false), spacer(), loadNpm, loadFile);
         repoHeader.setAlignment(Pos.BOTTOM_LEFT);
         Label repoHint = hint("One per line. Use owner/* to check every repository of a user or organization.");
@@ -810,7 +810,7 @@ public class App extends Application {
         chooser.setTitle("Load dependencies");
         chooser.getExtensionFilters().addAll(
                 new FileChooser.ExtensionFilter("Build files", "package.json", "*requirements*.txt", "pyproject.toml", "Pipfile",
-                        "pom.xml", "build.gradle", "build.gradle.kts", "libs.versions.toml", "go.mod"),
+                        "pom.xml", "build.gradle", "build.gradle.kts", "libs.versions.toml", "go.mod", "Cargo.toml"),
                 new FileChooser.ExtensionFilter("All files", "*.*"));
         File file = chooser.showOpenDialog(stage);
         if (file == null) return;
