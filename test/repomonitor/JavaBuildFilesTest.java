@@ -2,7 +2,10 @@ package repomonitor;
 
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -87,6 +90,126 @@ class JavaBuildFilesTest {
         Dependencies.Parsed p = JavaBuildFiles.pom("<project/>");
         assertTrue(p.deps().isEmpty());
         assertTrue(p.unread().isEmpty());
+    }
+
+    // ---------- Gradle ----------
+
+    static final String NOT_READ = "not a Maven dependency this tool can read";
+
+    static List<String> unread(Dependencies.Parsed p) {
+        return p.unread().stream().map(u -> u.dependency().name() + " -> " + u.reason()).toList();
+    }
+
+    @Test
+    void gradleKotlinAndGroovyForms() {
+        Dependencies.Parsed p = JavaBuildFiles.gradle("""
+                dependencies {
+                    implementation("org.a:x:1")
+                    api 'org.b:y:2'
+                    testImplementation("org.c:z")
+                    implementation(platform("org.d:bom:3"))
+                    runtimeOnly group: 'org.e', name: 'w', version: '4'
+                    implementation("org.f:v:5:linux@jar")
+                    implementation(
+                        "org.g:multi:1"
+                    )
+                    implementation("org.h:conf:1") {
+                        exclude(group = "org.x", module = "y")
+                    }
+                    constraints {
+                        implementation("org.ignored:constraint:1")
+                    }
+                }""", Map.of());
+        assertEquals("maven", p.ecosystem());
+        assertEquals(List.of("org.a:x", "org.b:y", "org.c:z(dev)", "org.d:bom", "org.e:w", "org.f:v", "org.g:multi",
+                "org.h:conf"), names(p));
+        assertEquals(List.of(), unread(p));
+    }
+
+    @Test
+    void gradleCatalogReferences() {
+        Dependencies.Parsed p = JavaBuildFiles.gradle("""
+                dependencies {
+                    testImplementation(libs.junit.jupiter)
+                    implementation libs.missing
+                }""", Map.of("junit.jupiter", "org.junit.jupiter:junit-jupiter"));
+        assertEquals(List.of("org.junit.jupiter:junit-jupiter(dev)"), names(p));
+        assertEquals(List.of("implementation libs.missing -> " + NOT_READ), unread(p));
+    }
+
+    @Test
+    void gradleVariablesAndUnknownLines() {
+        Dependencies.Parsed p = JavaBuildFiles.gradle("""
+                dependencies {
+                    implementation("org.a:$name:1")
+                    implementation(project(":core"))
+                    implementation(kotlin("stdlib"))
+                    implementation(files("x.jar"))
+                }""", Map.of());
+        assertEquals(List.of(), names(p));
+        assertEquals(List.of("org.a:$name:1 -> name set by a variable",
+                "implementation(project(\":core\")) -> " + NOT_READ,
+                "implementation(kotlin(\"stdlib\")) -> " + NOT_READ,
+                "implementation(files(\"x.jar\")) -> " + NOT_READ), unread(p));
+    }
+
+    @Test
+    void gradleOnlyInsideDependenciesBlocks() {
+        Dependencies.Parsed p = JavaBuildFiles.gradle("""
+                plugins { id("org.no:plugin:1") }
+                repositories { maven("https://example.com/a:b") }
+                // implementation("org.no:comment:1")
+                /* dependencies { implementation("org.no:block:1") } */
+                val myDependencies = listOf("org.no:list:1")
+                dependencies {
+                    implementation("org.a:x:1")
+                    // implementation("org.no:line:1")
+                    /* implementation("org.no:inline:1") */
+                }
+                subprojects {
+                    dependencies { implementation("org.b:y:2") }
+                }""", Map.of());
+        assertEquals(List.of("org.a:x", "org.b:y"), names(p));
+        assertEquals(List.of(), unread(p));
+    }
+
+    @Test
+    void gradleBracesInStringsAndComments() {
+        Dependencies.Parsed p = JavaBuildFiles.gradle("""
+                dependencies {
+                    implementation("org.a:x:1") // }
+                    implementation("org.b:y:2") /* { */
+                    implementation('org.c:z:3') // "
+                }""", Map.of());
+        assertEquals(List.of("org.a:x", "org.b:y", "org.c:z"), names(p));
+    }
+
+    @Test
+    void catalogForms() {
+        String toml = """
+                [versions]
+                j = "2.17.0"
+                [libraries]
+                a = "org.a:x:1"
+                jackson_core = { module = "com.f:jackson-core", version.ref = "j" }
+                junit-jupiter = { group = "org.junit.jupiter", name = "junit-jupiter" }
+                # comment = "org.no:no:1"
+                [plugins]
+                p = { id = "org.p", version = "1" }
+                """;
+        assertEquals(Map.of("a", "org.a:x", "jackson.core", "com.f:jackson-core",
+                "junit.jupiter", "org.junit.jupiter:junit-jupiter"), JavaBuildFiles.catalog(toml));
+        assertEquals(List.of("org.a:x", "com.f:jackson-core", "org.junit.jupiter:junit-jupiter"),
+                names(JavaBuildFiles.catalogFile(toml)));
+    }
+
+    @Test
+    void readsThisProjectsBuildFile() throws Exception {
+        Dependencies.Parsed p = JavaBuildFiles.gradle(
+                Files.readString(Path.of("test/repomonitor/fixtures/build.gradle.kts")), Map.of());
+        assertEquals(List.of("com.anthropic:anthropic-java", "org.junit:junit-bom(dev)",
+                "org.junit.jupiter:junit-jupiter(dev)", "org.junit.platform:junit-platform-launcher(dev)"), names(p));
+        assertEquals(List.of(), unread(p));
     }
 
     @Test
