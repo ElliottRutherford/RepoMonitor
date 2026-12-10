@@ -47,9 +47,27 @@ runs:
         distribution: temurin
         java-version: "21"
 
+    # Gradle and its downloads are cached in a folder of their own (not your ~/.gradle), keyed to this tool's
+    # build files: later runs skip the downloads from services.gradle.org and Maven Central.
+    - name: Find the build cache key
+      id: gradle-key
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        echo "key=repo-health-monitor-gradle-${RUNNER_OS}-$(cat build.gradle.kts settings.gradle.kts gradle/wrapper/gradle-wrapper.properties | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ${{ runner.temp }}/repo-health-monitor-gradle/caches
+          ${{ runner.temp }}/repo-health-monitor-gradle/wrapper
+        key: ${{ steps.gradle-key.outputs.key }}
+
     - name: Build Repo Health Monitor
       shell: bash
       working-directory: ${{ github.action_path }}
+      env:
+        GRADLE_USER_HOME: ${{ runner.temp }}/repo-health-monitor-gradle
       run: chmod +x gradlew && ./gradlew --no-daemon --quiet installDist   # chmod: Windows commits drop the exec bit
 
     - name: Check dependencies

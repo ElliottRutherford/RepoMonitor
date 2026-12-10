@@ -279,7 +279,9 @@ jobs:
 - Nothing in your project runs: the build file is read as text.
 - Pull requests from forks get a read-only token, so they get no comment; the summary and the pass/fail
   result still work.
-- The action builds this tool on each run, which takes about a minute. It sets up Java 21, which later
+- The action builds this tool on each run. Gradle and the libraries it downloads are kept in an Actions
+  cache of their own (`repo-health-monitor-gradle-…`, a few hundred MB of the repository's cache space),
+  so only the first run, and the first after this tool's build files change, downloads them. It sets up Java 21, which later
   steps in the same job then use too: run it in its own job (as above) or set up your Java again after it.
 - This repository must be public for other people's repos, or any public repo, to use the action. While
   it is private, it works only from its owner's other *private* repos, after allowing it under
