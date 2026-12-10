@@ -48,8 +48,9 @@ GitHub API calls each. Untick **Suggest active forks of stale repos**, or pass `
 
 ## Check a project's dependencies
 Point it at a build file and it checks the GitHub repo behind each direct dependency, so you see which
-of your dependencies nobody maintains anymore. It reads `package.json` (npm), `pom.xml` (Maven),
-`build.gradle` / `build.gradle.kts` (Gradle) and `libs.versions.toml` (a Gradle version catalog).
+of your dependencies nobody maintains anymore. It reads `package.json` (npm), `requirements*.txt` and
+`pyproject.toml` (Python), `pom.xml` (Maven), `build.gradle` / `build.gradle.kts` (Gradle) and
+`libs.versions.toml` (a Gradle version catalog).
 
 - **Desktop app:** **Load dependencies…** next to "Load from file…". The repos are added to the list, a
   **Dependency** column shows which dependency each repo came from, and a dialog lists any it couldn't map.
@@ -65,13 +66,19 @@ How it works:
 - **npm:** each package is looked up at `registry.npmjs.org/<name>/latest`, and its `repository` field gives
   the GitHub repo. Dependencies that already point at GitHub (`github:owner/repo`, `owner/repo#tag`, a
   github.com git URL) need no lookup.
+- **Python:** each package is looked up at `pypi.org/pypi/<name>/json`. Its source or repository link
+  (or any github.com link, then the homepage) gives the GitHub repo. `pyproject.toml` is read from
+  `[project]` dependencies and optional-dependencies, `[dependency-groups]` and Poetry's dependency tables.
+  Entries in a `requirements-dev.txt` or `requirements-test.txt`, test/dev/lint/docs groups and Poetry dev
+  groups are marked `(dev)`. `-r` includes aren't followed: load each file on its own. `setup.py` isn't
+  read, because it's code.
 - **Maven and Gradle:** each `group:artifact` is looked up on Maven Central (`repo1.maven.org`): the newest
   release's POM, its `<scm>` and `<url>`, then its parent POMs (up to 5). For Gradle, `libs.` references are
   resolved through `gradle/libs.versions.toml` in the build file's folder or up to 3 folders above.
 - Dependencies from one repo (such as `@babel/*` or the Jackson modules) are checked once.
-- Only dependency names go to npm or Maven Central; your GitHub token never does.
+- Only dependency names go to npm, PyPI or Maven Central; your GitHub token never does.
 - Dependencies that can't be checked are listed with the reason, for example `not found on npm`,
-  `not found on Maven Central`, `no repository listed`, `repository not on GitHub: <host>`,
+  `not found on PyPI`, `not found on Maven Central`, `no repository listed`, `repository not on GitHub: <host>`,
   `local or non-registry dependency`, `name set by a variable` or
   `not a Maven dependency this tool can read` (such as `project(":core")` or `files(...)`).
 

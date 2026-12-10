@@ -56,7 +56,7 @@ final class Dependencies {
 
     /** "packages" for npm, "dependencies" for Maven (singular when count is 1). */
     static String noun(String ecosystem, int count) {
-        if (ecosystem.equals("npm")) return count == 1 ? "package" : "packages";
+        if (ecosystem.equals("npm") || ecosystem.equals("pypi")) return count == 1 ? "package" : "packages";
         return count == 1 ? "dependency" : "dependencies";
     }
 
@@ -109,9 +109,11 @@ final class Dependencies {
     /** Reads a supported build file, chosen by its name. Throws IllegalArgumentException for anything else. */
     static Parsed read(Path file) throws IOException {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-        if (!List.of("package.json", "pom.xml", "build.gradle", "build.gradle.kts", "libs.versions.toml").contains(name)) {
-            throw new IllegalArgumentException(
-                    "Not a supported build file (use package.json, pom.xml, build.gradle(.kts) or libs.versions.toml)");
+        boolean requirements = name.startsWith("requirements") && name.endsWith(".txt");
+        if (!requirements && !List.of("package.json", "pyproject.toml", "pom.xml", "build.gradle", "build.gradle.kts",
+                "libs.versions.toml").contains(name)) {
+            throw new IllegalArgumentException("Not a supported build file (use package.json, requirements.txt, "
+                    + "pyproject.toml, pom.xml, build.gradle(.kts) or libs.versions.toml)");
         }
         String text;
         try {
@@ -119,8 +121,10 @@ final class Dependencies {
         } catch (MalformedInputException e) {
             throw new IllegalArgumentException("Not a valid " + name + ": it isn't UTF-8 text (save it as UTF-8)");
         }
+        if (requirements) return PythonFiles.requirements(text, name.contains("dev") || name.contains("test"));
         return switch (name) {
             case "package.json" -> new Parsed("npm", NpmRegistry.parse(text), List.of());
+            case "pyproject.toml" -> PythonFiles.pyproject(text);
             case "pom.xml" -> JavaBuildFiles.pom(text);
             case "libs.versions.toml" -> JavaBuildFiles.catalogFile(text);
             case "build.gradle", "build.gradle.kts" -> JavaBuildFiles.gradle(text, catalogNear(file));
@@ -150,8 +154,11 @@ final class Dependencies {
 
     /** As lookUp(), reporting progress like map(). */
     static Mapping lookUp(Parsed p, IntConsumer progress) throws InterruptedException {
-        Function<Dependency, Resolution> resolve = p.ecosystem().equals("npm")
-                ? new NpmRegistry()::resolve : new MavenCentral()::resolve;
+        Function<Dependency, Resolution> resolve = switch (p.ecosystem()) {
+            case "npm" -> new NpmRegistry()::resolve;
+            case "pypi" -> new PyPI()::resolve;
+            default -> new MavenCentral()::resolve;
+        };
         return map(p.deps(), p.unread(), resolve, progress);
     }
 }

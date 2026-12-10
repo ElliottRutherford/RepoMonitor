@@ -23,8 +23,20 @@ class DependenciesTest {
         Path f = dir.resolve("setup.py");
         Files.writeString(f, "x");
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Dependencies.read(f));
-        assertEquals("Not a supported build file (use package.json, pom.xml, build.gradle(.kts) or libs.versions.toml)",
-                e.getMessage());
+        assertEquals("Not a supported build file (use package.json, requirements.txt, pyproject.toml, pom.xml, "
+                + "build.gradle(.kts) or libs.versions.toml)", e.getMessage());
+    }
+
+    @Test
+    void dispatchesPython(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("Requirements-Dev.txt"), "pytest\n");
+        Files.writeString(dir.resolve("requirements.txt"), "flask\n");
+        Files.writeString(dir.resolve("pyproject.toml"), "[project]\ndependencies = [\"httpx\"]\n");
+        Dependencies.Parsed dev = Dependencies.read(dir.resolve("Requirements-Dev.txt"));
+        assertEquals(new Dependencies.Parsed("pypi", List.of(dep("pytest", "", true)), List.of()), dev);
+        assertEquals(List.of(dep("flask", "", false)), Dependencies.read(dir.resolve("requirements.txt")).deps());
+        assertEquals("pypi", Dependencies.read(dir.resolve("pyproject.toml")).ecosystem());
+        assertEquals("packages", Dependencies.noun("pypi", 2));
     }
 
     @Test
