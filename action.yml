@@ -1,0 +1,161 @@
+name: Repo Health Monitor dependency check
+description: >-
+  Flags dependencies whose GitHub repositories nobody maintains anymore, in the run summary and on pull
+  requests. Reads the build file as text; nothing in your project runs.
+author: ElliottRutherford
+branding:
+  icon: activity
+  color: green
+
+inputs:
+  deps:
+    description: >-
+      Build file to check, relative to the repository root: package.json, requirements*.txt, pyproject.toml,
+      Pipfile, pom.xml, build.gradle(.kts) or libs.versions.toml. One file per step.
+    required: true
+  months:
+    description: Stale if no upkeep by a person in this many months (1-120).
+    default: "6"
+  fail-on:
+    description: >-
+      new: on a pull request, fail only if a dependency it adds comes from a stale or unreachable repo
+      (otherwise like any). any: fail if any dependency's repo is stale or unreachable. never: report only.
+    default: new
+  github-token:
+    description: Token for GitHub API reads and the pull request comment.
+    default: ${{ github.token }}
+  anthropic-api-key:
+    description: Optional. Turns on Claude's short verdict for each stale repo.
+    default: ""
+  comment:
+    description: On pull requests, create or update one comment with the report ("true" or "false").
+    default: "true"
+
+outputs:
+  report-file:
+    description: Path of the Markdown report.
+    value: ${{ steps.check.outputs.report-file }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: "21"
+
+    - name: Build Repo Health Monitor
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: chmod +x gradlew && ./gradlew --no-daemon --quiet installDist   # chmod: Windows commits drop the exec bit
+
+    - name: Check dependencies
+      id: check
+      shell: bash
+      env:
+        DEPS: ${{ inputs.deps }}
+        MONTHS: ${{ inputs.months }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        case "$FAIL_ON" in
+          new|any|never) ;;
+          *) echo "::error::fail-on must be new, any or never, not '$FAIL_ON'."; exit 2 ;;
+        esac
+        if [ ! -f "$DEPS" ]; then
+          echo "::error::$DEPS not found. Check the deps path, and run actions/checkout before this action."
+          exit 2
+        fi
+        args=(--deps "$DEPS" --months "$MONTHS" --format markdown)
+        if [ "$FAIL_ON" = new ]; then args+=(--fail-on new); fi
+
+        # On a pull request, the base branch's copy of the build file tells which dependencies are new.
+        if [ -n "$BASE_SHA" ]; then
+          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA" || true
+          if git cat-file -e "$BASE_SHA:$DEPS" 2>/dev/null; then
+            base="$RUNNER_TEMP/rhm-base"
+            rm -rf "$base"
+            mkdir -p "$base/$(dirname "$DEPS")"
+            git show "$BASE_SHA:$DEPS" > "$base/$DEPS"
+            # A Gradle build's version catalog sits in gradle/ next to it or up to 3 folders above; copy the
+            # base version too, or every catalog dependency would look new.
+            dir=$(dirname "$DEPS")
+            for _ in 0 1 2 3; do
+              catalog="$dir/gradle/libs.versions.toml"
+              catalog="${catalog#./}"
+              if git cat-file -e "$BASE_SHA:$catalog" 2>/dev/null; then
+                mkdir -p "$base/$(dirname "$catalog")"
+                git show "$BASE_SHA:$catalog" > "$base/$catalog"
+              fi
+              [ "$dir" = "." ] && break
+              dir=$(dirname "$dir")
+            done
+            args+=(--deps-baseline "$base/$DEPS")
+          else
+            echo "$DEPS is new in this pull request (or the base commit can't be read): every dependency counts as new."
+          fi
+        fi
+
+        if [ -z "$ANTHROPIC_API_KEY" ]; then
+          unset ANTHROPIC_API_KEY
+          args+=(--no-ai)
+        fi
+
+        report="$RUNNER_TEMP/repo-health-report.md"
+        set +e
+        java -cp "$ACTION_PATH/build/install/repo-health-monitor/lib/*" repomonitor.Main "${args[@]}" > "$report"
+        status=$?
+        set -e
+        cat "$report" >> "$GITHUB_STEP_SUMMARY"
+        echo "report-file=$report" >> "$GITHUB_OUTPUT"
+        echo "status=$status" >> "$GITHUB_OUTPUT"
+
+    - name: Comment on the pull request
+      if: github.event.pull_request.number && inputs.comment == 'true' && steps.check.outputs.report-file != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPORT: ${{ steps.check.outputs.report-file }}
+        DEPS: ${{ inputs.deps }}
+        PR: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+      run: |
+        marker="<!-- repo-health-monitor:$DEPS -->"
+        body="$RUNNER_TEMP/repo-health-comment.md"
+        { echo "$marker"; cat "$REPORT"; } > "$body"
+        post() {
+          # One comment per build file: find ours by its first line and update it on later pushes.
+          id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+                 --jq '.[] | [.id, (.body | split("\n")[0])] | @tsv' \
+               | awk -F'\t' -v m="$marker" '$2 == m { print $1; exit }') || return 1
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$id" -F "body=@$body" > /dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR/comments" -F "body=@$body" > /dev/null
+          fi
+        }
+        if ! post; then
+          echo "::warning::Could not post the pull request comment (a pull request from a fork, or the workflow lacks 'pull-requests: write'). The report is in the run summary."
+        fi
+
+    - name: Result
+      shell: bash
+      env:
+        STATUS: ${{ steps.check.outputs.status }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        if [ "$STATUS" = 1 ] && [ "$FAIL_ON" = never ]; then
+          echo "Problems found; fail-on is never, so the run passes. See the report in the summary."
+          exit 0
+        fi
+        if [ "$STATUS" = 1 ]; then
+          if [ "$FAIL_ON" = new ]; then
+            echo "::error::A dependency added here (or, without a base branch, any dependency) comes from a stale or unreachable repo. See the report in the summary."
+          else
+            echo "::error::A dependency comes from a stale or unreachable repo. See the report in the summary."
+          fi
+        fi
+        exit "${STATUS:-2}"

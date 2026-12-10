@@ -197,6 +197,49 @@ the boxes in the app or pass `--include-forks` / `--include-archived`.
 Exit codes: `0` all good, `1` something to look at (by default: any repo stale or could not be checked;
 with `--fail-on changes`: something got worse since the last run), `2` bad arguments or no token.
 
+## Use it in your repo's CI (GitHub Action)
+Check your own project's dependencies on every pull request and every week. Add
+`.github/workflows/dependency-health.yml` to your repo:
+
+```yaml
+name: Dependency health
+on:
+  pull_request:
+    paths: ["pom.xml"]            # your build file
+  schedule:
+    - cron: "0 13 * * 1"          # Mondays 13:00 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: write            # for the pull request comment
+jobs:
+  deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ElliottRutherford/RepoMonitor@v1
+        with:
+          deps: pom.xml
+```
+
+- The report (a table of each dependency's repo, its status and last upkeep) goes to the run's summary. On a
+  pull request it is also posted as one comment, updated on later pushes.
+- **fail-on** `new` (default): a pull request fails only if a dependency it *adds* comes from a stale or
+  unreachable repo, so a project that already uses an old library isn't blocked on every change. The
+  action compares with the base branch's copy of the build file (and of `gradle/libs.versions.toml`).
+  Scheduled runs have no base branch, so there `new` acts like `any`: fail on any stale or unreachable
+  dependency. `never`: report only.
+- Other inputs: `months` (default 6), `anthropic-api-key` (optional, e.g. `${{ secrets.ANTHROPIC_API_KEY }}`,
+  for Claude's verdicts), `github-token` (default: the run's built-in token), `comment` (`"false"` to skip it).
+- One build file per step: add a step for each.
+- Nothing in your project runs: the build file is read as text.
+- Pull requests from forks get a read-only token, so they get no comment; the summary and the pass/fail
+  result still work.
+- The action builds this tool on each run, which takes about a minute.
+- This repository must be public for other people's repos to use the action. While it is private, it
+  works only from its owner's own repos, after allowing it under Settings → Actions → General → Access.
+- `.github/workflows/action-self-test.yml` runs the action on this project's own `build.gradle.kts`.
+
 ## Scheduled run with GitHub Actions
 1. Put this project in a GitHub repository (keep `.github/workflows/repo-health.yml` and `repos.txt`).
 2. List the repos to watch in `repos.txt`.
