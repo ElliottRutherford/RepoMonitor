@@ -56,8 +56,8 @@ GitHub API calls each. Untick **Suggest active forks of stale repos**, or pass `
 ## Check a project's dependencies
 Point it at a build file and it checks the GitHub repo behind each direct dependency, so you see which
 of your dependencies nobody maintains anymore. It reads `package.json` (npm), `requirements*.txt` and
-`pyproject.toml` and `Pipfile` (Python), `pom.xml` (Maven), `build.gradle` / `build.gradle.kts` (Gradle) and
-`libs.versions.toml` (a Gradle version catalog).
+`pyproject.toml` and `Pipfile` (Python), `pom.xml` (Maven), `build.gradle` / `build.gradle.kts` (Gradle),
+`libs.versions.toml` (a Gradle version catalog) and `go.mod` (Go).
 
 - **Desktop app:** **Load dependencies…** next to "Load from file…". The repos are added to the list, a
   **Dependency** column shows which dependency each repo came from, and a dialog lists any it couldn't map.
@@ -83,8 +83,15 @@ How it works:
 - **Maven and Gradle:** each `group:artifact` is looked up on Maven Central (`repo1.maven.org`): the newest
   release's POM, its `<scm>` and `<url>`, then its parent POMs (up to 5). For Gradle, `libs.` references are
   resolved through `gradle/libs.versions.toml` in the build file's folder or up to 3 folders above.
+- **Go:** `go.mod`'s `require` lines are read; `// indirect` ones (everything they pull in) are skipped, and a
+  `replace` checks the module that replaces it (a local folder is listed as not checked). `github.com/...`
+  modules need no lookup. Others are looked up the way `go get` does: the `go-import` tag at
+  `https://<module>?go-get=1` (`google.golang.org/grpc` → `grpc/grpc-go`, `k8s.io/client-go` →
+  `kubernetes/client-go`). `golang.org/x/*` modules live on Google's Git server and are checked through
+  their official GitHub mirror (`golang/net`); their pull requests happen elsewhere, but every commit counts.
 - Dependencies from one repo (such as `@babel/*` or the Jackson modules) are checked once.
-- Only dependency names go to npm, PyPI or Maven Central; your GitHub token never does.
+- Only dependency names go to npm, PyPI, Maven Central or a Go module's own domain; your GitHub token
+  never does.
 - Dependencies that can't be checked are listed with the reason, for example `not found on npm`,
   `not found on PyPI`, `not found on Maven Central`, `no repository listed`, `repository not on GitHub: <host>`,
   `local or non-registry dependency`, `name set by a variable` or
