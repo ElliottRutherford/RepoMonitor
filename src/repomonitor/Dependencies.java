@@ -6,10 +6,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -53,6 +56,26 @@ final class Dependencies {
 
     /** What a build file lists. ecosystem: "npm" or "maven". unread: entries that could not be read at all. */
     record Parsed(String ecosystem, List<Dependency> deps, List<Unmapped> unread) {}
+
+    /** The form two names are compared in: Python's normalized name, otherwise lower case. */
+    static String key(String ecosystem, String name) {
+        return ecosystem.equals("pypi") ? PythonFiles.normalize(name) : name.toLowerCase(Locale.ROOT);
+    }
+
+    /** Names in current (read or not) that baseline doesn't have: what a change adds. */
+    static Set<String> newNames(Parsed current, Parsed baseline) {
+        Set<String> before = new HashSet<>();
+        for (Dependency d : baseline.deps()) before.add(key(baseline.ecosystem(), d.name()));
+        for (Unmapped u : baseline.unread()) before.add(key(baseline.ecosystem(), u.dependency().name()));
+        Set<String> added = new LinkedHashSet<>();
+        for (Dependency d : current.deps()) {
+            if (!before.contains(key(current.ecosystem(), d.name()))) added.add(d.name());
+        }
+        for (Unmapped u : current.unread()) {
+            if (!before.contains(key(current.ecosystem(), u.dependency().name()))) added.add(u.dependency().name());
+        }
+        return added;
+    }
 
     /** "packages" for npm, "dependencies" for Maven (singular when count is 1). */
     static String noun(String ecosystem, int count) {

@@ -45,6 +45,10 @@ public class Main {
               --fail-on any       exit 1 if any repo is stale or could not be checked (default)
               --fail-on changes   exit 1 only if a repo became stale, newly failed, or is new and
                                   stale or failing (needs --history)
+              --fail-on new       exit 1 only if a dependency added since --deps-baseline comes from a
+                                  stale or failing repo (without a baseline, same as any)
+              --deps-baseline F   an earlier version of the --deps file, e.g. from the base branch;
+                                  dependencies not in it are marked new
               --help              show this message
 
             Needs a GitHub token in the GITHUB_TOKEN environment variable. Claude's assessment needs an
@@ -61,8 +65,9 @@ public class Main {
         boolean forks = false;
         boolean archived = false;
         Path historyDir = null;
-        boolean failOnChanges = false;
+        String failOn = "any";
         Path depsFile = null;
+        Path baselineFile = null;
         boolean markdown = false;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
@@ -83,12 +88,15 @@ public class Main {
                     historyDir = Path.of(args[++i]);
                 }
                 case "--fail-on" -> {
-                    if (i + 1 >= args.length) usageError("--fail-on needs \"any\" or \"changes\".");
-                    String mode = args[++i];
-                    if (!mode.equals("any") && !mode.equals("changes")) {
-                        usageError("--fail-on must be \"any\" or \"changes\", not \"" + mode + "\".");
+                    if (i + 1 >= args.length) usageError("--fail-on needs \"any\", \"changes\" or \"new\".");
+                    failOn = args[++i];
+                    if (!List.of("any", "changes", "new").contains(failOn)) {
+                        usageError("--fail-on must be \"any\", \"changes\" or \"new\", not \"" + failOn + "\".");
                     }
-                    failOnChanges = mode.equals("changes");
+                }
+                case "--deps-baseline" -> {
+                    if (i + 1 >= args.length) usageError("--deps-baseline needs a build file.");
+                    baselineFile = Path.of(args[++i]);
                 }
                 case "--deps", "--npm" -> {
                     if (i + 1 >= args.length) usageError(args[i] + " needs a build file, such as package.json or pom.xml.");
@@ -117,20 +125,24 @@ public class Main {
                 }
             }
         }
+        if (baselineFile != null && depsFile == null) usageError("--deps-baseline needs --deps FILE.");
         if (markdown) {   // the report has emoji; Windows consoles otherwise print them as "?"
             System.setOut(new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true,
                     java.nio.charset.StandardCharsets.UTF_8));
         }
         Dependencies.Mapping npm = null;   // the dependency file's mapping, for labels
+        Set<String> newNames = null;       // dependencies added since --deps-baseline, null without one
         if (depsFile != null) {
             npm = loadDeps(depsFile, !targets.isEmpty() || markdown, markdown);
             targets.addAll(npm.repos().keySet());
+            if (baselineFile != null) newNames = newSince(depsFile, baselineFile);
             if (targets.isEmpty() && markdown) {   // nothing to check is a result, not an error, in CI
-                System.out.print(markdown(depsFile.toString(), new Checker.Report(List.of(), 0, null), months, npm, null));
+                System.out.print(markdown(depsFile.toString(), new Checker.Report(List.of(), 0, null), months, npm, newNames));
                 System.exit(0);
             }
         }
         if (targets.isEmpty()) usageError("Give at least one repo (owner/name) or owner/*.");
+        boolean failOnChanges = failOn.equals("changes");
         if (failOnChanges && historyDir == null) usageError("--fail-on changes needs --history DIR.");
 
         String token = System.getenv("GITHUB_TOKEN");
@@ -176,11 +188,13 @@ public class Main {
         }
         if (markdown) {
             System.out.print(markdown(depsFile == null ? String.join(", ", targets) : depsFile.toString(),
-                    report, months, npm, null));
+                    report, months, npm, newNames));
         } else {
             print(report, months, changes, npm);
         }
-        boolean problem = failOnChanges ? worse : report.stale() > 0 || report.errors() > 0;
+        boolean problem = failOnChanges ? worse
+                : failOn.equals("new") && newNames != null ? failsOnNew(report, npm, newNames)
+                : report.stale() > 0 || report.errors() > 0;
         System.exit(problem ? 1 : 0);
     }
 
@@ -217,6 +231,33 @@ public class Main {
             System.exit(130);
             return null;
         }
+    }
+
+    /**
+     * What depsFile adds compared with baseline (an earlier version of it). An unreadable baseline counts
+     * everything as new, with a warning.
+     */
+    private static Set<String> newSince(Path depsFile, Path baseline) {
+        try {
+            Dependencies.Parsed now = Dependencies.read(depsFile);
+            try {
+                return Dependencies.newNames(now, Dependencies.read(baseline));
+            } catch (java.io.IOException | IllegalArgumentException e) {
+                System.err.println("Could not read the baseline " + baseline + " (" + e.getMessage()
+                        + "); every dependency counts as new.");
+                return Dependencies.newNames(now, new Dependencies.Parsed(now.ecosystem(), List.of(), List.of()));
+            }
+        } catch (java.io.IOException | IllegalArgumentException e) {
+            return null;   // not reached: loadDeps already read depsFile
+        }
+    }
+
+    /** --fail-on new: a dependency added since the baseline comes from a stale or unreachable repo. */
+    static boolean failsOnNew(Checker.Report report, Dependencies.Mapping deps, Set<String> newNames) {
+        return report.results().stream()
+                .filter(r -> r.stale() || r.health() == null)
+                .anyMatch(r -> deps.repos().getOrDefault(r.repo(), List.of()).stream()
+                        .anyMatch(d -> newNames.contains(d.name())));
     }
 
     /** "npm: 42 packages, 38 mapped to 35 repos, 4 not mapped:" and one line per unmapped dependency. */

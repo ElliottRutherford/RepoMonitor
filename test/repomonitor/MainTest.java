@@ -131,4 +131,17 @@ class MainTest {
         assertTrue(md.contains("No dependencies with a GitHub repository to check."), md);
         assertFalse(md.contains("| Repository |"), md);
     }
+
+    @Test
+    void failsOnNewOnlyForNewProblemRepos() {
+        Checker.Report report = new Checker.Report(List.of(
+                checked("o/old", 900, null), checked("o/fresh", 5, null), failed("o/gone", "404")), 0, null);
+        Dependencies.Mapping m = mapping("o/old", "g:old", "o/fresh", "g:fresh", "o/gone", "g:gone",
+                "o/old", "g:old-extra");
+        assertFalse(Main.failsOnNew(report, m, Set.of("g:fresh")), "a new dependency on an active repo is fine");
+        assertTrue(Main.failsOnNew(report, m, Set.of("g:gone")), "a new dependency on an unreachable repo fails");
+        assertTrue(Main.failsOnNew(report, m, Set.of("g:old-extra")),
+                "a new dependency on an already-used stale repo still adds a stale dependency");
+        assertFalse(Main.failsOnNew(report, m, Set.of()));
+    }
 }

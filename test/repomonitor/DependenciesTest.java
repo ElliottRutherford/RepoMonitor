@@ -51,6 +51,21 @@ class DependenciesTest {
     }
 
     @Test
+    void newNamesComparesByKey() {
+        Dependencies.Parsed base = new Dependencies.Parsed("pypi", List.of(dep("Flask_Login", "", false)),
+                List.of(new Dependencies.Unmapped(dep("local", "", false), "x")));
+        Dependencies.Parsed now = new Dependencies.Parsed("pypi",
+                List.of(dep("flask-login", "", false), dep("httpx", "", false)),
+                List.of(new Dependencies.Unmapped(dep("local", "", false), "x"),
+                        new Dependencies.Unmapped(dep("other", "", false), "x")));
+        assertEquals(java.util.Set.of("httpx", "other"), Dependencies.newNames(now, base));
+
+        Dependencies.Parsed mavenBase = new Dependencies.Parsed("maven", List.of(dep("Org.A:X", "", false)), List.of());
+        Dependencies.Parsed mavenNow = new Dependencies.Parsed("maven", List.of(dep("org.a:x", "", false)), List.of());
+        assertEquals(java.util.Set.of(), Dependencies.newNames(mavenNow, mavenBase));
+    }
+
+    @Test
     void dispatchesPython(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("Requirements-Dev.txt"), "pytest\n");
         Files.writeString(dir.resolve("requirements.txt"), "flask\n");
