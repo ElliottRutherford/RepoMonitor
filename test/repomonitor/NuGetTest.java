@@ -125,4 +125,12 @@ class NuGetTest {
             assertTrue(Dependencies.lookupFailed(new Dependencies.Unmapped(new Dependencies.Dependency("x", "", false), r.reason())));
         }
     }
+
+    @Test
+    void nuspecWithByteOrderMark() throws Exception {
+        NuGet n = nuget();
+        versions("bom", "1.0.0");
+        answers.put("/bom/1.0.0/bom.nuspec", "\uFEFF<?xml version=\"1.0\"?><package><metadata><repository url=\"https://github.com/o/bom\" /></metadata></package>");
+        assertEquals(Dependencies.Resolution.repo("o/bom"), resolve(n, "bom"));
+    }
 }

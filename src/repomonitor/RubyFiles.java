@@ -26,7 +26,10 @@ final class RubyFiles {
     private static final Pattern ONE_LINE = Pattern.compile("^(.*?)\\b(gem\\b.*?)[;\\s]*\\bend\\)?$");
     private static final Pattern ENDS_BLOCK = Pattern.compile(".*\\bend\\)?$");
     private static final Pattern ENDS_DO = Pattern.compile(".*\\bdo(\\s*\\|[^|]*\\|)?$");
-    private static final Pattern OPENS = Pattern.compile("^(if|unless|case|begin|while|until)\\b.*|.*\\bdo(\\s*\\|[^|]*\\|)?$");
+    private static final Pattern OPENS =   // also x = if …: an assigned if/case still ends with "end"
+            Pattern.compile("^(if|unless|case|begin|while|until)\\b.*|.*[=(]\\s*(if|unless|case|begin)\\b.*|.*\\bdo(\\s*\\|[^|]*\\|)?$");
+    private static final Pattern MODIFIER = Pattern.compile("\\s(if|unless)\\b");
+    private static final Pattern HEREDOC = Pattern.compile("<<[~-]?([\"']?)([A-Za-z_]\\w*)\\1");
     private static final Pattern OPTION = Pattern.compile("(?:\\b(\\w+):(?!:)|:(\\w+)\\s*=>)\\s*");
     private static final Pattern NAMES = Pattern.compile(":(\\w+)|\"([^\"]*)\"|'([^']*)'");
     private static final Set<String> SHIPPED = Set.of("default", "production");
@@ -48,7 +51,17 @@ final class RubyFiles {
         Deque<Block> blocks = new ArrayDeque<>();
         String[] lines = text.split("\\R");
         for (int i = 0; i < lines.length; i++) {
+            if (lines[i].startsWith("=begin")) {   // a block comment, up to =end
+                while (i + 1 < lines.length && !lines[++i].startsWith("=end")) { }
+                continue;
+            }
             String line = PythonFiles.withoutComment(lines[i]).strip();
+            Matcher here = HEREDOC.matcher(masked(line));
+            if (here.find()) {   // the heredoc's text is a string, up to its closing word
+                String tag = line.substring(here.start(2), here.end(2));
+                while (i + 1 < lines.length && !lines[++i].strip().equals(tag)) { }
+                line = line.substring(0, here.start());
+            }
             while (line.endsWith(",") && i + 1 < lines.length) {   // a call continued on the next line
                 line += " " + PythonFiles.withoutComment(lines[++i]).strip();
             }
@@ -104,6 +117,8 @@ final class RubyFiles {
     }
 
     private static void gem(String name, String rest, Deque<Block> blocks, List<Dependency> deps, List<Unmapped> unread) {
+        Matcher modifier = MODIFIER.matcher(masked(rest));
+        if (modifier.find()) rest = rest.substring(0, modifier.start());   // gem "x" if …: the condition isn't an option
         String masked = masked(rest);
         Matcher first = OPTION.matcher(masked);
         List<String> versions = PythonFiles.strings(first.find() ? rest.substring(0, first.start()) : rest);

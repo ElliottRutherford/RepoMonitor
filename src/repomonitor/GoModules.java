@@ -23,11 +23,12 @@ final class GoModules {
 
     private static final int MAX_PAGE = 1_000_000;   // bytes read of a go-get page; the tags are in its <head>
     private static final Pattern META = Pattern.compile("<meta\\b[^>]*>", Pattern.CASE_INSENSITIVE);
-    private static final Pattern ATTR = Pattern.compile("(\\w+)\\s*=\\s*(\"[^\"]*\"|'[^']*')");
+    private static final Pattern ATTR = Pattern.compile("(\\w+)\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s\"'>]+)");
 
     private final String urlPrefix;
     Duration readTimeout = Duration.ofSeconds(20);   // for the whole page; tests shorten it
     private final Map<String, Dependencies.Resolution> byPrefix = new ConcurrentHashMap<>();   // tag prefix -> answer
+    private final Map<String, Object> hostLocks = new ConcurrentHashMap<>();   // one lookup per host at a time
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL)   // never HTTPS -> HTTP
@@ -49,6 +50,13 @@ final class GoModules {
             String repo = NpmRegistry.repoFromUrl(path);
             return repo != null ? Dependencies.Resolution.repo(repo) : Dependencies.Resolution.none("not a GitHub repo path");
         }
+        // Lookups on one host wait for each other, so siblings looked up together reuse the first one's answer.
+        synchronized (hostLocks.computeIfAbsent(path.split("/", 2)[0], h -> new Object())) {
+            return lookUp(path);
+        }
+    }
+
+    private Dependencies.Resolution lookUp(String path) {
         // shortcut: a cached parent prefix answers for sub-paths (go get would fetch each page); a module with its
         // own deeper tag is only found if it is looked up first. Real vanity hosts give siblings one prefix.
         String cached = null;
@@ -76,11 +84,13 @@ final class GoModules {
         while (tag.find()) {
             Map<String, String> attrs = new LinkedHashMap<>();
             Matcher a = ATTR.matcher(tag.group());
-            while (a.find()) attrs.put(a.group(1).toLowerCase(), a.group(2).substring(1, a.group(2).length() - 1));
+            while (a.find()) attrs.put(a.group(1).toLowerCase(), a.group(2).replaceFirst("(?s)^([\"'])(.*)\\1$", "$2"));
             String[] f = attrs.getOrDefault("content", "").strip().split("\\s+");
             if (f.length < 2 || !covers(f[0], path)) continue;
             String name = attrs.getOrDefault("name", "");
-            if (name.equals("go-import") && f.length >= 3 && (imp == null || f[0].length() > imp[0].length())) imp = f;
+            // the longest prefix wins; at equal length a real VCS beats "mod" (a module proxy, which names no repo)
+            if (name.equals("go-import") && f.length >= 3 && (imp == null || f[0].length() > imp[0].length()
+                    || f[0].length() == imp[0].length() && imp[1].equals("mod") && !f[1].equals("mod"))) imp = f;
             if (name.equals("go-source")) sources.add(f);
         }
         if (imp == null && status != 200) return Dependencies.Resolution.none("Go lookup error: HTTP " + status + " from " + host);

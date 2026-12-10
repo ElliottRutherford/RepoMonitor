@@ -12,6 +12,7 @@ import org.w3c.dom.Node;
 
 import repomonitor.Dependencies.Dependency;
 import repomonitor.Dependencies.Parsed;
+import repomonitor.Dependencies.Unmapped;
 
 /** Reads the NuGet packages of a .NET project file, Directory.Packages.props or packages.config. Nothing is built. */
 final class DotNetFiles {
@@ -27,17 +28,20 @@ final class DotNetFiles {
     static Parsed project(String text, Central central) {
         Element root = JavaBuildFiles.xml(text, "project file").getDocumentElement();
         Map<String, Dependency> byId = new LinkedHashMap<>();
+        List<Unmapped> unread = new ArrayList<>();
         for (Element ref : descendants(root, "PackageReference")) {
-            String id = value(ref, "Include");
-            if (id.isEmpty()) continue;   // Update= changes an item defined elsewhere
-            String spec = value(ref, "VersionOverride");
-            if (spec.isEmpty()) spec = value(ref, "Version");
-            if (spec.isEmpty()) spec = central.versions().getOrDefault(id.toLowerCase(Locale.ROOT), "");
-            boolean dev = value(ref, "PrivateAssets").equalsIgnoreCase("all");
-            byId.putIfAbsent(id.toLowerCase(Locale.ROOT), new Dependency(id, spec, dev));
+            boolean dev = List.of(value(ref, "PrivateAssets").toLowerCase(Locale.ROOT).split("\\s*;\\s*")).contains("all");
+            for (String id : value(ref, "Include").split("\\s*;\\s*")) {   // MSBuild items may list several
+                if (id.isBlank()) continue;   // Update= changes an item defined elsewhere
+                String spec = value(ref, "VersionOverride");
+                if (spec.isEmpty()) spec = value(ref, "Version");
+                if (spec.isEmpty()) spec = central.versions().getOrDefault(id.toLowerCase(Locale.ROOT), "");
+                if (id.contains("$(")) unread.add(new Unmapped(new Dependency(id, spec, dev), JavaBuildFiles.VARIABLE));
+                else byId.putIfAbsent(id.toLowerCase(Locale.ROOT), new Dependency(id, spec, dev));
+            }
         }
         for (Dependency g : central.global()) byId.putIfAbsent(g.name().toLowerCase(Locale.ROOT), g);
-        return new Parsed("nuget", new ArrayList<>(byId.values()), List.of());
+        return new Parsed("nuget", new ArrayList<>(byId.values()), unread);
     }
 
     /** Directory.Packages.props: PackageVersion items and GlobalPackageReference items (dev). */

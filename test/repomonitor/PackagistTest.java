@@ -121,4 +121,15 @@ class PackagistTest {
         assertEquals(Dependencies.Resolution.repo("Roave/SecurityAdvisories"), resolve(p, "roave/security-advisories"));
         assertEquals(List.of("/p2/roave/security-advisories.json", "/p2/roave/security-advisories~dev.json"), requested);
     }
+
+    @Test
+    void oddLinksGiveAccurateReasons() throws Exception {
+        Packagist p = packagist();
+        pkg("o/num", "\"source\": {\"url\": 5}");
+        pkg("o/sup", "\"support\": {\"source\": \"https://gitlab.com/o/sup\"}");
+        pkg("o/org", "\"source\": {\"url\": \"https://github.com/o\"}");
+        assertEquals("no repository listed", resolve(p, "o/num").reason());
+        assertEquals("repository not on GitHub: gitlab.com", resolve(p, "o/sup").reason());
+        assertEquals("GitHub link isn't a repo: https://github.com/o", resolve(p, "o/org").reason());
+    }
 }

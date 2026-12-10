@@ -74,6 +74,6 @@ final class RubyGems {
             if (firstLink == null && path[path.length - 1].equals("source_code_uri")) firstLink = url;
         }
         return firstLink == null ? Resolution.none("no repository listed")
-                : Resolution.none("repository not on GitHub: " + NpmRegistry.hostOf(firstLink));
+                : Resolution.none(NpmRegistry.notOnGitHub(firstLink));
     }
 }

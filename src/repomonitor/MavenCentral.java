@@ -64,7 +64,7 @@ final class MavenCentral {
 
             String group = startGroup;
             String artifact = startArtifact;
-            String firstHost = null;
+            String firstUrl = null;
             for (int level = 0; level <= MAX_PARENTS; level++) {
                 Element pom = fetch(folder(group, artifact) + version + "/" + artifact + "-" + version + ".pom",
                         level == 0 ? "not found on Maven Central" : null);
@@ -87,7 +87,7 @@ final class MavenCentral {
                     if (u.isEmpty()) continue;
                     String repo = NpmRegistry.repoFromUrl(u);
                     if (repo != null) return Resolution.repo(repo);
-                    if (firstHost == null) firstHost = NpmRegistry.hostOf(u);
+                    if (firstUrl == null) firstUrl = u;
                 }
                 // Maven inherits scm only when a POM has none, so its own non-GitHub scm ends the search.
                 boolean ownScm = !(JavaBuildFiles.text(scm, "url") + JavaBuildFiles.text(scm, "connection")
@@ -99,7 +99,7 @@ final class MavenCentral {
                 version = JavaBuildFiles.text(parent, "version");
                 if (group.isEmpty() || artifact.isEmpty() || version.isEmpty() || version.contains("${")) break;
             }
-            return Resolution.none(firstHost == null ? "no repository listed" : "repository not on GitHub: " + firstHost);
+            return Resolution.none(firstUrl == null ? "no repository listed" : NpmRegistry.notOnGitHub(firstUrl));
         } catch (Stop s) {
             return Resolution.none(s.getMessage());
         }

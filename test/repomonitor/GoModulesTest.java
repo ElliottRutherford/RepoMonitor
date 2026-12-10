@@ -42,6 +42,10 @@ class GoModulesTest {
                 exchange.close();
                 return;
             }
+            if (body != null && body.startsWith("delay:")) {   // a slow page: a second lookup arrives meanwhile
+                body = body.substring(6);
+                try { Thread.sleep(300); } catch (InterruptedException e) { /* server stopping */ }
+            }
             int status = body == null ? 404 : body.equals("500") ? 500 : body.startsWith("404:") ? 404 : 200;
             if (status == 404 && body != null) body = body.substring(4);
             byte[] bytes = (status != 500 && body != null ? body : "").getBytes(StandardCharsets.UTF_8);
@@ -244,5 +248,33 @@ class GoModulesTest {
         pages.put("/example.com/slow", "slow");
         assertTimeout(java.time.Duration.ofSeconds(8), () ->
                 assertTrue(resolve(g, "example.com/slow").reason().startsWith("Go lookup error: "), "lookup error"));
+    }
+
+    @Test
+    void gitTagWinsOverModTagForTheSamePrefix() throws Exception {
+        GoModules g = go();
+        pages.put("/ex.org/m", "<meta name=\"go-import\" content=\"ex.org/m mod https://proxy.ex.org\">" + imp("ex.org/m", "https://github.com/o/m"));
+        assertEquals(Dependencies.Resolution.repo("o/m"), resolve(g, "ex.org/m"));
+    }
+
+    @Test
+    void unquotedAttributes() throws Exception {
+        GoModules g = go();
+        pages.put("/ex.org/u", "<meta name=go-import content=\"ex.org/u git https://github.com/o/u\">");
+        assertEquals(Dependencies.Resolution.repo("o/u"), resolve(g, "ex.org/u"));
+    }
+
+    @Test
+    void siblingsLookedUpTogetherFetchOnce() throws Exception {
+        GoModules g = go();
+        pages.put("/ex.org/a", "delay:" + imp("ex.org", "https://github.com/o/x"));
+        pages.put("/ex.org/b", "delay:" + imp("ex.org", "https://github.com/o/x"));
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var a = pool.submit(() -> resolve(g, "ex.org/a"));
+        var b = pool.submit(() -> resolve(g, "ex.org/b"));
+        assertEquals(Dependencies.Resolution.repo("o/x"), a.get());
+        assertEquals(Dependencies.Resolution.repo("o/x"), b.get());
+        pool.shutdown();
+        assertEquals(1, requested.size(), requested.toString());
     }
 }

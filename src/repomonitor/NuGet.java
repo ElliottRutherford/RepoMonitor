@@ -55,7 +55,7 @@ final class NuGet {
             HttpResponse<String> nuspec = get(id + "/" + version + "/" + id + ".nuspec");
             if (nuspec.statusCode() != 200) return Resolution.none("NuGet error: " + nuspec.statusCode() + " for the .nuspec");
             Element metadata = JavaBuildFiles.children(
-                    JavaBuildFiles.xml(nuspec.body().replaceFirst("^﻿", ""), ".nuspec").getDocumentElement(), "metadata")
+                    JavaBuildFiles.xml(nuspec.body().replaceFirst("^\\uFEFF", ""), ".nuspec").getDocumentElement(), "metadata")
                     .stream().findFirst().orElse(null);
             List<Element> repository = JavaBuildFiles.children(metadata, "repository");
             String repoUrl = repository.isEmpty() ? "" : repository.get(0).getAttribute("url").strip();
@@ -66,7 +66,7 @@ final class NuGet {
             }
             String first = !repoUrl.isEmpty() ? repoUrl : projectUrl;
             return first.isEmpty() ? Resolution.none("no repository listed")
-                    : Resolution.none("repository not on GitHub: " + NpmRegistry.hostOf(first));
+                    : Resolution.none(NpmRegistry.notOnGitHub(first));
         } catch (IOException e) {
             String why = e.getMessage() == null || e.getMessage().isBlank() ? e.getClass().getSimpleName() : e.getMessage();
             return Resolution.none("NuGet error: " + why);

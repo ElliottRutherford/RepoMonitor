@@ -74,6 +74,6 @@ final class CratesIo {
             if (repo != null) return Resolution.repo(repo);
         }
         if (repository.isEmpty()) return Resolution.none("no repository listed");
-        return Resolution.none("repository not on GitHub: " + NpmRegistry.hostOf(repository));
+        return Resolution.none(NpmRegistry.notOnGitHub(repository));
     }
 }

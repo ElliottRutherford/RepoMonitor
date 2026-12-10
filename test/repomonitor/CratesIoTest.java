@@ -138,4 +138,10 @@ class CratesIoTest {
             assertTrue(gapMs >= 180, "requests " + gapMs + " ms apart");
         }
     }
+
+    @Test
+    void gitHubLinkThatIsNotARepo() {
+        assertEquals("GitHub link isn't a repo: https://github.com/rust-lang", NpmRegistry.notOnGitHub("https://github.com/rust-lang"));
+        assertEquals("repository not on GitHub: gitlab.com", NpmRegistry.notOnGitHub("https://gitlab.com/o/r"));
+    }
 }

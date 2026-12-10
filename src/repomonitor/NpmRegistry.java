@@ -93,7 +93,7 @@ final class NpmRegistry {
         String url = repository instanceof Map<?, ?> ? Json.str(repository, "url") : repository == null ? "" : repository.toString();
         if (url.isBlank()) return Resolution.none("no repository listed");
         String repo = repoFromUrl(url);
-        return repo != null ? Resolution.repo(repo) : Resolution.none("repository not on GitHub: " + hostOf(url));
+        return repo != null ? Resolution.repo(repo) : Resolution.none(notOnGitHub(url));
     }
 
     /**
@@ -172,6 +172,19 @@ final class NpmRegistry {
         } catch (IllegalArgumentException e) {
             return null;
         }
+    }
+
+    /**
+     * The reason for a repository link that gives no repo: its host, or for a github.com link that names no repo
+     * (an organization page, say) the link itself.
+     */
+    static String notOnGitHub(String url) {
+        String host = hostOf(url);
+        if (host.equalsIgnoreCase("github.com") || host.equalsIgnoreCase("www.github.com")) {
+            String u = url.strip();
+            return "GitHub link isn't a repo: " + (u.length() > 100 ? u.substring(0, 100) + "…" : u);
+        }
+        return "repository not on GitHub: " + host;
     }
 
     /** The host of a repository URL, for "repository not on GitHub: <host>"; "unknown" if there is none. */

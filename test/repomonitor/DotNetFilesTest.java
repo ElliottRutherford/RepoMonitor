@@ -79,4 +79,26 @@ class DotNetFilesTest {
         assertEquals("nuget", p.ecosystem());
         assertEquals(List.of("jQuery", "NUnit(dev)"), names(p));
     }
+
+    @Test
+    void listsVariablesAndCombinedPrivateAssets() {
+        Dependencies.Parsed p = DotNetFiles.project("""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <ItemGroup>
+                    <PackageReference Include="A; B" Version="1.0" />
+                    <PackageReference Include="$(PkgName)" Version="2.0" />
+                    <PackageReference Include="Tool" Version="3.0" PrivateAssets="compile; all" />
+                  </ItemGroup>
+                </Project>
+                """, DotNetFiles.Central.NONE);
+        assertEquals(List.of("A", "B", "Tool(dev)"), names(p));
+        assertEquals(List.of("$(PkgName) -> " + JavaBuildFiles.VARIABLE), PythonFilesTest.unread(p));
+    }
+
+    @Test
+    void doctypeGetsAPlainMessage() {
+        IllegalArgumentException e = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> DotNetFiles.project("<!DOCTYPE Project><Project />", DotNetFiles.Central.NONE));
+        assertEquals("Not a valid project file: a DOCTYPE isn't allowed", e.getMessage());
+    }
 }

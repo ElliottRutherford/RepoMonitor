@@ -153,4 +153,30 @@ class RubyFilesTest {
                 """);
         assertEquals(List.of("blk(dev)", "after(dev)", "prod"), names(p));
     }
+
+    @Test
+    void modifiersCommentsHeredocsAndAssignedIf() {
+        Dependencies.Parsed p = RubyFiles.parse("""
+                gem 'm' if ENV['X']
+                gem 'n', '~> 1.0' unless ENV['CI']
+                =begin
+                gem 'hidden'
+                =end
+                note = <<~EOS
+                  gem 'in_heredoc'
+                EOS
+                group :test do
+                  db = if ENV['PG']
+                    'pg'
+                  else
+                    'sqlite3'
+                  end
+                  gem 'q'
+                end
+                gem 'prod'
+                """);
+        assertEquals(List.of("m", "n", "q(dev)", "prod"), names(p));
+        assertEquals("", p.deps().get(0).spec());
+        assertEquals("~> 1.0", p.deps().get(1).spec());
+    }
 }

@@ -62,14 +62,14 @@ final class Packagist {
             }
             if (newest != null) break;
         }
-        String source = Json.str(newest, "source", "url").strip();
-        for (String url : new String[] {source, Json.str(newest, "support", "source"), Json.str(newest, "homepage")}) {
+        String first = null;   // the first link given, for the reason
+        for (Object[] path : new Object[][] {{"source", "url"}, {"support", "source"}, {"homepage"}}) {
+            if (!(Json.at(newest, path) instanceof String url) || url.isBlank()) continue;   // links are strings
             String u = url.strip().replaceFirst("^git@github\\.com:", "https://github.com/");
-            if (u.isEmpty()) continue;
             String repo = PythonFiles.gitHubRepo(u);
             if (repo != null) return Resolution.repo(repo);
+            if (first == null) first = u;
         }
-        return source.isEmpty() ? Resolution.none("no repository listed")
-                : Resolution.none("repository not on GitHub: " + NpmRegistry.hostOf(source));
+        return first == null ? Resolution.none("no repository listed") : Resolution.none(NpmRegistry.notOnGitHub(first));
     }
 }
