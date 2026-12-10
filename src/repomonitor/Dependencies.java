@@ -218,6 +218,7 @@ final class Dependencies {
             case "cargo" -> new CratesIo()::resolve;
             case "rubygems" -> new RubyGems()::resolve;
             case "packagist" -> new Packagist()::resolve;
+            case "nuget" -> new NuGet()::resolve;
             default -> new MavenCentral()::resolve;
         };
         return map(p.deps(), p.unread(), resolve, progress);
