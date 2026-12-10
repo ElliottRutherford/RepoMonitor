@@ -7,8 +7,12 @@ every pull request as a GitHub Action.
 
 ![The desktop app after checking a Maven project's dependencies: two active repos, one stale (no upkeep since 2013), two archived](docs/screenshot.png)
 
-**Download:** [the Windows app](https://github.com/ElliottRutherford/RepoMonitor/releases/latest) (a zip with
-its own Java; unzip it and run `Repo Health Monitor.exe`). Or [use it in your repo's CI](#use-it-in-your-repos-ci-github-action).
+**Download** the app, with its own Java built in, from the [latest release](https://github.com/ElliottRutherford/RepoMonitor/releases/latest):
+- **Windows:** [repo-health-monitor-app.zip](https://github.com/ElliottRutherford/RepoMonitor/releases/latest/download/repo-health-monitor-app.zip): unzip it and run `Repo Health Monitor.exe`.
+- **macOS** (Apple silicon): [repo-health-monitor-app-macos.zip](https://github.com/ElliottRutherford/RepoMonitor/releases/latest/download/repo-health-monitor-app-macos.zip): unzip it and open `Repo Health Monitor.app`. It isn't signed, so the first time, right-click it and choose Open (or allow it under System Settings → Privacy & Security).
+- **Linux** (x64): [repo-health-monitor-app-linux.tar.gz](https://github.com/ElliottRutherford/RepoMonitor/releases/latest/download/repo-health-monitor-app-linux.tar.gz): unpack it and run `Repo Health Monitor/bin/Repo Health Monitor`.
+
+Or [use it in your repo's CI](#use-it-in-your-repos-ci-github-action).
 
 ## What counts as "stale"
 A repo is **active** if a person did any of these within the window:

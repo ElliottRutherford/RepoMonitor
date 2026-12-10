@@ -1,0 +1,88 @@
+# Builds the desktop app on Windows, macOS and Linux and attaches all three to a release: runs when a release
+# is published, or by hand (Actions tab, "Run workflow") for an existing release tag such as v1.3.0. By hand
+# with "attach" off, it only builds, and keeps the files as this run's artifacts (a dry run).
+name: Release builds
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and attach to, e.g. v1.3.0
+        required: true
+      attach:
+        description: Attach the builds to the release (off = keep them as run artifacts only)
+        type: boolean
+        default: true
+
+permissions:
+  contents: write   # to attach files to the release
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, asset: repo-health-monitor-app.zip }
+          - { os: macos-latest, asset: repo-health-monitor-app-macos.zip }   # Apple silicon
+          - { os: ubuntu-latest, asset: repo-health-monitor-app-linux.tar.gz }
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Check the tag matches the app version
+        shell: bash
+        run: |
+          version=$(sed -n 's/.*"--app-version", "\([^"]*\)".*/\1/p' build.gradle.kts)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::build.gradle.kts says --app-version $version, but the release tag is $TAG."
+            exit 1
+          fi
+
+      - name: Test and build the app
+        shell: bash
+        run: chmod +x gradlew && ./gradlew --no-daemon --quiet test packageApp
+
+      - name: Pack it
+        shell: bash
+        run: |
+          cd build/app
+          case "$RUNNER_OS" in
+            Windows)
+              test -f "Repo Health Monitor/Repo Health Monitor.exe"
+              7z a -tzip -bd "$GITHUB_WORKSPACE/${{ matrix.asset }}" "Repo Health Monitor" > /dev/null ;;
+            macOS)
+              test -x "Repo Health Monitor.app/Contents/MacOS/Repo Health Monitor"
+              ditto -c -k --keepParent "Repo Health Monitor.app" "$GITHUB_WORKSPACE/${{ matrix.asset }}" ;;   # keeps the bundle intact
+            Linux)
+              test -x "Repo Health Monitor/bin/Repo Health Monitor"
+              tar -czf "$GITHUB_WORKSPACE/${{ matrix.asset }}" "Repo Health Monitor" ;;   # tar keeps the run permission
+          esac
+          ls -l "$GITHUB_WORKSPACE/${{ matrix.asset }}"
+
+      - name: Keep as run artifact (dry run)
+        if: github.event_name == 'workflow_dispatch' && !inputs.attach
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          retention-days: 7
+
+      - name: Attach to the release
+        if: github.event_name == 'release' || inputs.attach
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "${{ matrix.asset }}" --clobber --repo "${{ github.repository }}"

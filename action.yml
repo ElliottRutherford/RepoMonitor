@@ -1,7 +1,7 @@
 name: Repo Health Monitor dependency check
 description: >-
-  Flags dependencies whose GitHub repositories nobody maintains anymore, in the run summary and on pull
-  requests. Reads the build file as text; nothing in your project runs.
+  Flags dependencies whose GitHub repos nobody maintains anymore. Reads the build file as text; nothing in
+  your project runs.
 author: ElliottRutherford
 branding:
   icon: activity
