@@ -129,7 +129,7 @@ class RubyGemsTest {
 
     @Test
     void paced() throws Exception {
-        RubyGems c = gems(Duration.ofMillis(200));   // wide margin: arrival times jitter
+        RubyGems c = gems(Duration.ofMillis(200));
         for (String n : List.of("a", "b", "c", "d")) gem(n, "\"source_code_uri\": \"https://github.com/o/" + n + "\"");
         ExecutorService pool = Executors.newFixedThreadPool(4);
         List<Future<Dependencies.Resolution>> all = pool.invokeAll(List.of(
@@ -139,7 +139,7 @@ class RubyGemsTest {
         List<Long> sorted = arrivals.stream().sorted().toList();
         for (int i = 1; i < sorted.size(); i++) {
             long gapMs = (sorted.get(i) - sorted.get(i - 1)) / 1_000_000;
-            assertTrue(gapMs >= 180, "requests " + gapMs + " ms apart");
+            assertTrue(gapMs >= 100, "requests " + gapMs + " ms apart");   // arrival jitters; unpaced is ~0 ms. PacerTest checks the exact spacing
         }
     }
 }

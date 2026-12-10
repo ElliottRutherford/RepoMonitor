@@ -135,7 +135,7 @@ class CratesIoTest {
         List<Long> sorted = arrivals.stream().sorted().toList();
         for (int i = 1; i < sorted.size(); i++) {
             long gapMs = (sorted.get(i) - sorted.get(i - 1)) / 1_000_000;
-            assertTrue(gapMs >= 180, "requests " + gapMs + " ms apart");
+            assertTrue(gapMs >= 100, "requests " + gapMs + " ms apart");   // arrival jitters; unpaced is ~0 ms. PacerTest checks the exact spacing
         }
     }
 
