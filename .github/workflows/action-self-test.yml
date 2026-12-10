@@ -43,6 +43,7 @@ jobs:
           - { deps: .github/samples/cargo/Cargo.toml, expect: "serde-rs/serde tokio-rs/tokio" }
           - { deps: .github/samples/ruby/Gemfile, expect: "rails/rails sparklemotion/nokogiri rspec/rspec-rails" }
           - { deps: .github/samples/php/composer.json, expect: "Seldaek/monolog symfony/console sebastianbergmann/phpunit" }
+          - { deps: .github/samples/dotnet/Sample.csproj, expect: "JamesNK/Newtonsoft.Json serilog/serilog DapperLib/Dapper xunit/xunit" }
     steps:
       - uses: actions/checkout@v7
       - id: health

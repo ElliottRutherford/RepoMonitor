@@ -57,7 +57,7 @@ GitHub API calls each. Untick **Suggest active forks of stale repos**, or pass `
 Point it at a build file and it checks the GitHub repo behind each direct dependency, so you see which
 of your dependencies nobody maintains anymore. It reads `package.json` (npm), `requirements*.txt` and
 `pyproject.toml` and `Pipfile` (Python), `pom.xml` (Maven), `build.gradle` / `build.gradle.kts` (Gradle),
-`libs.versions.toml` (a Gradle version catalog), `go.mod` (Go), `Cargo.toml` (Rust), `Gemfile` (Ruby) and `composer.json` (PHP).
+`libs.versions.toml` (a Gradle version catalog), `go.mod` (Go), `Cargo.toml` (Rust), `Gemfile` (Ruby), `composer.json` (PHP) and `.csproj`/`.fsproj`/`.vbproj` or `packages.config` (.NET).
 
 - **Desktop app:** **Load dependencies…** next to "Load from file…". The repos are added to the list, a
   **Dependency** column shows which dependency each repo came from, and a dialog lists any it couldn't map.
@@ -109,11 +109,17 @@ How it works:
   homepage) gives the repo. Packages from custom `repositories` (local folders, private servers) can't be told
   apart by name, so they are still looked up on Packagist; if `"packagist.org": false` turns Packagist off, every
   package is listed as not checked. `composer.lock` isn't read.
+- **.NET:** a project file's `<PackageReference>` items are read as XML (nothing is built); a missing version comes
+  from `Directory.Packages.props` in the project's folder or up to 3 folders above, whose `GlobalPackageReference`
+  items are added too. Packages marked `PrivateAssets="all"` (analyzers, build tools) are marked `(dev)`, and so are
+  `developmentDependency` entries of the older `packages.config`. Conditions are ignored: every package is read once.
+  Each package's newest stable version on nuget.org gives the repo (its `.nuspec` repository link, then its project
+  link). Load one project at a time: `.sln` files and `packages.lock.json` aren't read.
 - Dependencies from one repo (such as `@babel/*` or the Jackson modules) are checked once.
-- Only dependency names go to npm, PyPI, Maven Central, crates.io, RubyGems, Packagist or a Go module's own domain; your GitHub token
+- Only dependency names go to npm, PyPI, Maven Central, crates.io, RubyGems, Packagist, NuGet or a Go module's own domain; your GitHub token
   never does.
 - Dependencies that can't be checked are listed with the reason, for example `not found on npm`,
-  `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `not found on RubyGems`, `not found on Packagist`, `no repository listed`, `repository not on GitHub: <host>`,
+  `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `not found on RubyGems`, `not found on Packagist`, `not found on NuGet`, `no repository listed`, `repository not on GitHub: <host>`,
   `local or non-registry dependency`, `name set by a variable` or
   `not a Maven dependency this tool can read` (such as `project(":core")` or `files(...)`).
 
@@ -286,7 +292,7 @@ jobs:
 - This repository must be public for other people's repos, or any public repo, to use the action. While
   it is private, it works only from its owner's other *private* repos, after allowing it under
   Settings → Actions → General → Access.
-- If the registry (npm, PyPI, Maven Central, crates.io, RubyGems or Packagist) can't be reached, the dependencies it couldn't look up are
+- If the registry (npm, PyPI, Maven Central, crates.io, RubyGems, Packagist or NuGet) can't be reached, the dependencies it couldn't look up are
   listed in the report and the run fails, rather than passing without checking them.
 - `.github/workflows/action-self-test.yml` runs the action on this project's own `build.gradle.kts`.
 
