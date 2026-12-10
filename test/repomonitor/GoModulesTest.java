@@ -34,8 +34,17 @@ class GoModulesTest {
             String path = exchange.getRequestURI().getPath();
             requested.add(path);
             String body = pages.get(path);
-            int status = body == null ? 404 : body.equals("500") ? 500 : 200;
-            byte[] bytes = (status == 200 ? body : "").getBytes(StandardCharsets.UTF_8);
+            if ("slow".equals(body)) {   // headers at once, then a body that never finishes
+                exchange.sendResponseHeaders(200, 0);
+                exchange.getResponseBody().write("<html>".getBytes(StandardCharsets.UTF_8));
+                exchange.getResponseBody().flush();
+                try { Thread.sleep(30_000); } catch (InterruptedException e) { /* server stopping */ }
+                exchange.close();
+                return;
+            }
+            int status = body == null ? 404 : body.equals("500") ? 500 : body.startsWith("404:") ? 404 : 200;
+            if (status == 404 && body != null) body = body.substring(4);
+            byte[] bytes = (status != 500 && body != null ? body : "").getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
             if (bytes.length > 0) exchange.getResponseBody().write(bytes);
             exchange.close();
@@ -189,5 +198,51 @@ class GoModulesTest {
         pages.put("/example.com/huge", "x".repeat(3_000_000) + imp("example.com/huge", "https://github.com/a/huge"));
         assertTimeout(java.time.Duration.ofSeconds(10), () ->
                 assertEquals(Dependencies.Resolution.none("no go-import tag at example.com"), resolve(g, "example.com/huge")));
+    }
+
+    @Test
+    void longestCachedPrefixWins() throws Exception {
+        GoModules g = go();
+        pages.put("/cloud.google.com/go/storage", imp("cloud.google.com/go", "https://github.com/googleapis/google-cloud-go")
+                + imp("cloud.google.com/go/storage", "https://github.com/x/storage"));
+        pages.put("/cloud.google.com/go/pubsub", imp("cloud.google.com/go", "https://github.com/googleapis/google-cloud-go"));
+        resolve(g, "cloud.google.com/go/storage");
+        resolve(g, "cloud.google.com/go/pubsub");   // both prefixes are cached now
+        for (int i = 0; i < 5; i++) {
+            assertEquals(Dependencies.Resolution.repo("x/storage"), resolve(g, "cloud.google.com/go/storage/sub" + i));
+        }
+        assertEquals(2, requested.size());
+    }
+
+    @Test
+    void tagsOnANotFoundPageStillCount() throws Exception {
+        GoModules g = go();
+        pages.put("/example.com/vanity", "404:" + imp("example.com/vanity", "https://github.com/a/vanity"));
+        pages.put("/example.com/gone", "404:<html>not found</html>");
+        assertEquals(Dependencies.Resolution.repo("a/vanity"), resolve(g, "example.com/vanity"));
+        assertTrue(resolve(g, "example.com/gone").reason().startsWith("Go lookup error: HTTP 404"));
+    }
+
+    @Test
+    void requireBlockWithoutSpace() {
+        Dependencies.Parsed p = GoModules.parse("module m\nrequire(\n\tgolang.org/x/net v0.25.0\n)\n");
+        assertEquals(List.of("golang.org/x/net"), names(p));
+    }
+
+    @Test
+    void windowsReplaceFolder() {
+        Dependencies.Parsed p = GoModules.parse("module m\nrequire (\n a/b v1.0.0\n c/d v1.0.0\n)\n"
+                + "replace a/b => C:\\src\\b\nreplace c/d => D:/src/d\n");
+        assertEquals(List.of(), names(p));
+        assertEquals(2, p.unread().size());
+    }
+
+    @Test
+    void slowPageGivesUp() throws Exception {
+        GoModules g = go();
+        g.readTimeout = java.time.Duration.ofSeconds(1);
+        pages.put("/example.com/slow", "slow");
+        assertTimeout(java.time.Duration.ofSeconds(8), () ->
+                assertTrue(resolve(g, "example.com/slow").reason().startsWith("Go lookup error: "), "lookup error"));
     }
 }

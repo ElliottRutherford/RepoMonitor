@@ -12,7 +12,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -24,6 +26,7 @@ final class GoModules {
     private static final Pattern ATTR = Pattern.compile("(\\w+)\\s*=\\s*(\"[^\"]*\"|'[^']*')");
 
     private final String urlPrefix;
+    Duration readTimeout = Duration.ofSeconds(20);   // for the whole page; tests shorten it
     private final Map<String, Dependencies.Resolution> byPrefix = new ConcurrentHashMap<>();   // tag prefix -> answer
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -46,13 +49,20 @@ final class GoModules {
             String repo = NpmRegistry.repoFromUrl(path);
             return repo != null ? Dependencies.Resolution.repo(repo) : Dependencies.Resolution.none("not a GitHub repo path");
         }
-        for (Map.Entry<String, Dependencies.Resolution> e : byPrefix.entrySet()) {
-            if (covers(e.getKey(), path)) return e.getValue();
+        // shortcut: a cached parent prefix answers for sub-paths (go get would fetch each page); a module with its
+        // own deeper tag is only found if it is looked up first. Real vanity hosts give siblings one prefix.
+        String cached = null;
+        for (String prefix : byPrefix.keySet()) {
+            if (covers(prefix, path) && (cached == null || prefix.length() > cached.length())) cached = prefix;
         }
+        if (cached != null) return byPrefix.get(cached);
         String host = path.split("/", 2)[0];
         String page;
+        int status;
         try {
-            page = fetch(URI.create(urlPrefix + path + "?go-get=1"));
+            Page response = fetch(URI.create(urlPrefix + path + "?go-get=1"));
+            page = response.body();
+            status = response.status();
         } catch (IOException | IllegalArgumentException e) {
             String why = e.getMessage() == null || e.getMessage().isBlank() ? e.getClass().getSimpleName() : e.getMessage();
             return Dependencies.Resolution.none("Go lookup error: " + why);
@@ -73,7 +83,8 @@ final class GoModules {
             if (name.equals("go-import") && f.length >= 3 && (imp == null || f[0].length() > imp[0].length())) imp = f;
             if (name.equals("go-source")) sources.add(f);
         }
-        if (imp == null) return Dependencies.Resolution.none("no go-import tag at " + host);
+        if (imp == null && status != 200) return Dependencies.Resolution.none("Go lookup error: HTTP " + status + " from " + host);
+        if (imp == null) return Dependencies.Resolution.none("no go-import tag at " + host);   // like go get, tags count on any status
         Dependencies.Resolution r = fromTags(imp, sources);
         byPrefix.put(imp[0], r);
         return r;
@@ -101,14 +112,21 @@ final class GoModules {
         return path.equals(prefix) || path.startsWith(prefix + "/");
     }
 
-    /** The first MAX_PAGE bytes of the page; an IOException for anything but 200. */
-    private String fetch(URI uri) throws IOException, InterruptedException {
-        HttpResponse<InputStream> response = http.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(20)).build(),
+    private record Page(int status, String body) { }
+
+    /** The status and the first MAX_PAGE bytes of the page, all within readTimeout (a slow host can't hang a run). */
+    private Page fetch(URI uri) throws IOException, InterruptedException {
+        HttpResponse<InputStream> response = http.send(HttpRequest.newBuilder(uri).timeout(readTimeout).build(),
                 HttpResponse.BodyHandlers.ofInputStream());
-        try (InputStream in = response.body()) {
-            if (response.statusCode() != 200) throw new IOException("HTTP " + response.statusCode() + " from " + uri.getHost());
-            return new String(in.readNBytes(MAX_PAGE), StandardCharsets.UTF_8);
+        InputStream in = response.body();
+        CompletableFuture.runAsync(() -> {
+            try { in.close(); } catch (IOException ignored) { /* already closed */ }
+        }, CompletableFuture.delayedExecutor(readTimeout.toMillis(), TimeUnit.MILLISECONDS));
+        String body;
+        try (in) {
+            body = new String(in.readNBytes(MAX_PAGE), StandardCharsets.UTF_8);
         }
+        return new Page(response.statusCode(), body);
     }
 
     static final String LOCAL = "replaced by a local folder";
@@ -124,7 +142,8 @@ final class GoModules {
         for (String raw : text.split("\\R")) {
             int comment = raw.indexOf("//");
             boolean indirect = comment >= 0 && raw.substring(comment + 2).strip().startsWith("indirect");
-            String line = (comment >= 0 ? raw.substring(0, comment) : raw).strip();
+            String line = (comment >= 0 ? raw.substring(0, comment) : raw).strip()
+                    .replaceFirst("^(\\w+)\\(", "$1 (");   // "require(" is valid too
             if (line.isEmpty()) continue;
             if (block != null && line.equals(")")) {
                 block = null;
@@ -149,7 +168,7 @@ final class GoModules {
             String[] to = replaces.get(r[0]);
             if (to == null) {
                 deps.add(new Dependencies.Dependency(r[0], r[1], false));
-            } else if (to[0].startsWith(".") || to[0].startsWith("/")) {   // Go's rule for a folder path
+            } else if (to[0].startsWith(".") || to[0].startsWith("/") || to[0].matches("[A-Za-z]:[\\\\/].*")) {   // a folder path
                 unread.add(new Dependencies.Unmapped(new Dependencies.Dependency(r[0], r[1], false), LOCAL));
             } else {
                 deps.add(new Dependencies.Dependency(to[0], to[1].isEmpty() ? r[1] : to[1], false));
