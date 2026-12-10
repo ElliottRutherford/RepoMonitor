@@ -78,7 +78,7 @@ tasks.register<Exec>("packageApp") {
     args(
         "--type", "app-image",
         "--name", appName,
-        "--app-version", "1.0.0",
+        "--app-version", "1.1.0",
         "--vendor", "Repo Health Monitor",
         "--input", jpackageInput.get().asFile.path,
         "--main-jar", tasks.jar.get().archiveFileName.get(),
