@@ -399,13 +399,14 @@ public class App extends Application {
                 + "when \"Ask Claude\" is on.");
         explain(forkCol, "A fork of a stale repo where people still work: a possible replacement. "
                 + "Right-click the row to open it.");
-        // Badges and dates must stay readable; names and "From" give way (they are in the detail panel too).
-        statusCol.setMinWidth(80);
+        // Names, badges and dates must stay readable; "From", the AI verdict and the fork give way.
+        repoCol.setMinWidth(190);
+        pkgCol.setMinWidth(150);
+        statusCol.setMinWidth(100);   // fits the "Archived" badge
         changeCol.setMinWidth(105);
         lastCol.setMinWidth(114);   // header titles sit in a label (for the tooltip), which pads a little more
         daysCol.setMinWidth(90);
         verdictCol.setMinWidth(130);
-        repoCol.setPrefWidth(155);
         sourceCol.setPrefWidth(105);
         forkCol.setPrefWidth(140);
         forkCol.setCellFactory(c -> new TableCell<>() {
