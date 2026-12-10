@@ -1,7 +1,11 @@
 # Repo Health Monitor
 
 Flags GitHub repos that nobody has looked after in N months (default 6) and asks Claude whether each
-stale one looks abandoned, finished, or slow-moving.
+stale one looks abandoned, finished, or slow-moving. Point it at your project's build file and it tells you
+which dependencies come from repos nobody maintains anymore, in a desktop app, on the command line, or on
+every pull request as a GitHub Action.
+
+![The desktop app after checking a Maven project's dependencies: two active repos, one stale (no upkeep since 2013), two archived](docs/screenshot.png)
 
 ## What counts as "stale"
 A repo is **active** if a person did any of these within the window:
