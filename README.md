@@ -57,7 +57,7 @@ GitHub API calls each. Untick **Suggest active forks of stale repos**, or pass `
 Point it at a build file and it checks the GitHub repo behind each direct dependency, so you see which
 of your dependencies nobody maintains anymore. It reads `package.json` (npm), `requirements*.txt` and
 `pyproject.toml` and `Pipfile` (Python), `pom.xml` (Maven), `build.gradle` / `build.gradle.kts` (Gradle),
-`libs.versions.toml` (a Gradle version catalog), `go.mod` (Go) and `Cargo.toml` (Rust).
+`libs.versions.toml` (a Gradle version catalog), `go.mod` (Go), `Cargo.toml` (Rust) and `Gemfile` (Ruby).
 
 - **Desktop app:** **Load dependencies…** next to "Load from file…". The repos are added to the list, a
   **Dependency** column shows which dependency each repo came from, and a dialog lists any it couldn't map.
@@ -96,11 +96,18 @@ How it works:
   (`Cargo.lock` and workspace members aren't read: load each member's `Cargo.toml` on its own). Each crate is
   looked up at `crates.io/api/v1/crates/<name>`, and its `repository` (or a GitHub homepage) gives the repo.
   crates.io allows one request per second, so crates are looked up one per second: 40 crates take about 40 s.
+- **Ruby:** a `Gemfile` is Ruby code, so it is read as text and never run: `gem` lines, `group … do … end`
+  blocks and `group:` / `groups:` options (gems outside `:default` and `:production` are marked `(dev)`). A
+  `github:` gem or a github.com `git:` gem needs no lookup; `path:` gems, other git hosts and gems from another
+  `source` are listed as not checked, and so is `gemspec` (its dependencies are in the `.gemspec`, which is code).
+  Lines a text reader can't follow, such as gem names in variables, are skipped. `Gemfile.lock` isn't read. Each
+  gem is looked up at `rubygems.org/api/v1/gems/<name>.json`, and its source code link (then its homepage, then
+  its bug tracker) gives the repo. RubyGems allows 10 requests per second, so lookups are spaced 0.1 s apart.
 - Dependencies from one repo (such as `@babel/*` or the Jackson modules) are checked once.
-- Only dependency names go to npm, PyPI, Maven Central, crates.io or a Go module's own domain; your GitHub token
+- Only dependency names go to npm, PyPI, Maven Central, crates.io, RubyGems or a Go module's own domain; your GitHub token
   never does.
 - Dependencies that can't be checked are listed with the reason, for example `not found on npm`,
-  `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `no repository listed`, `repository not on GitHub: <host>`,
+  `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `not found on RubyGems`, `no repository listed`, `repository not on GitHub: <host>`,
   `local or non-registry dependency`, `name set by a variable` or
   `not a Maven dependency this tool can read` (such as `project(":core")` or `files(...)`).
 
@@ -271,7 +278,7 @@ jobs:
 - This repository must be public for other people's repos, or any public repo, to use the action. While
   it is private, it works only from its owner's other *private* repos, after allowing it under
   Settings → Actions → General → Access.
-- If the registry (npm, PyPI or Maven Central) can't be reached, the dependencies it couldn't look up are
+- If the registry (npm, PyPI, Maven Central, crates.io or RubyGems) can't be reached, the dependencies it couldn't look up are
   listed in the report and the run fails, rather than passing without checking them.
 - `.github/workflows/action-self-test.yml` runs the action on this project's own `build.gradle.kts`.
 
