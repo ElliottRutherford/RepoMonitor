@@ -235,7 +235,8 @@ jobs:
 - Nothing in your project runs: the build file is read as text.
 - Pull requests from forks get a read-only token, so they get no comment; the summary and the pass/fail
   result still work.
-- The action builds this tool on each run, which takes about a minute.
+- The action builds this tool on each run, which takes about a minute. It sets up Java 21, which later
+  steps in the same job then use too: run it in its own job (as above) or set up your Java again after it.
 - This repository must be public for other people's repos to use the action. While it is private, it
   works only from its owner's own repos, after allowing it under Settings → Actions → General → Access.
 - `.github/workflows/action-self-test.yml` runs the action on this project's own `build.gradle.kts`.

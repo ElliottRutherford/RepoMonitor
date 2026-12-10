@@ -390,7 +390,8 @@ public class Main {
 
     /** Text that is safe inside one Markdown table cell. */
     private static String cell(String text) {
-        return text == null ? "" : text.replace("|", "\\|").replaceAll("\\s*\\R\\s*", " ").strip();
+        // "<" too: third-party text (API errors, AI verdicts) must not open <!-- or <details> in the comment
+        return text == null ? "" : text.replace("|", "\\|").replace("<", "&lt;").replaceAll("\\s*\\R\\s*", " ").strip();
     }
 
     /** One line per repo, then full details for the stale ones and the errors. */

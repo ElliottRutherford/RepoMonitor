@@ -75,7 +75,9 @@ runs:
         # On a pull request, the base branch's copy of the build file tells which dependencies are new.
         if [ -n "$BASE_SHA" ]; then
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA" || true
-          if git cat-file -e "$BASE_SHA:$DEPS" 2>/dev/null; then
+          if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            echo "::warning::Could not read the base commit $BASE_SHA (checkout with a custom path, or without credentials?). Comparing without it: every dependency counts as new."
+          elif git cat-file -e "$BASE_SHA:$DEPS" 2>/dev/null; then
             base="$RUNNER_TEMP/rhm-base"
             rm -rf "$base"
             mkdir -p "$base/$(dirname "$DEPS")"
@@ -95,7 +97,7 @@ runs:
             done
             args+=(--deps-baseline "$base/$DEPS")
           else
-            echo "$DEPS is new in this pull request (or the base commit can't be read): every dependency counts as new."
+            echo "$DEPS is new in this pull request: every dependency counts as new."
           fi
         fi
 
@@ -106,9 +108,16 @@ runs:
 
         report="$RUNNER_TEMP/repo-health-report.md"
         set +e
-        java -cp "$ACTION_PATH/build/install/repo-health-monitor/lib/*" repomonitor.Main "${args[@]}" > "$report"
+        java -cp "$ACTION_PATH/build/install/repo-health-monitor/lib/*" repomonitor.Main "${args[@]}" \
+          > "$report" 2> >(tee "$RUNNER_TEMP/repo-health-log.txt" >&2)
         status=$?
         set -e
+        wait   # for tee to finish the log
+        if [ "$status" -ge 2 ]; then
+          # e.g. a build file that can't be read: say why in the summary and comment, not only in the log
+          why=$(grep -v -e '^Looking up' -e '^Checking' -e '^ ' -e '^$' "$RUNNER_TEMP/repo-health-log.txt" | head -n 1)
+          printf '## Dependency health: `%s`\n\nCould not check the dependencies: %s\n' "$DEPS" "${why:-see the log}" > "$report"
+        fi
         cat "$report" >> "$GITHUB_STEP_SUMMARY"
         echo "report-file=$report" >> "$GITHUB_OUTPUT"
         echo "status=$status" >> "$GITHUB_OUTPUT"
@@ -130,7 +139,8 @@ runs:
           # One comment per build file: find ours by its first line and update it on later pushes.
           id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
                  --jq '.[] | [.id, (.body | split("\n")[0])] | @tsv' \
-               | awk -F'\t' -v m="$marker" '$2 == m { print $1; exit }') || return 1
+               | awk -F'\t' -v m="$marker" '$2 == m && !found { print $1; found = 1 }') || return 1
+          # (awk reads to the end: exiting early would kill gh mid-page, which pipefail turns into a failure)
           if [ -n "$id" ]; then
             gh api --method PATCH "repos/$REPO/issues/comments/$id" -F "body=@$body" > /dev/null
           else
@@ -138,7 +148,7 @@ runs:
           fi
         }
         if ! post; then
-          echo "::warning::Could not post the pull request comment (a pull request from a fork, or the workflow lacks 'pull-requests: write'). The report is in the run summary."
+          echo "::warning::Could not post the pull request comment (see the gh error above: often a pull request from a fork, or a workflow without 'pull-requests: write'). The report is in the run summary."
         fi
 
     - name: Result

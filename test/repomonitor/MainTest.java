@@ -122,6 +122,11 @@ class MainTest {
         String md = Main.markdown("pom.xml", report, 6, mapping("o/old", "a", "o/x", "b"), null);
         assertTrue(md.contains("SLOW\\|MOVING second line"), md);
         assertTrue(md.contains("bad \\| thing happened"), md);
+
+        Checker.Report html = new Checker.Report(List.of(checked("o/old", 900, "<!-- hides the rest <details>")), 0, null);
+        String md2 = Main.markdown("pom.xml", html, 6, mapping("o/old", "a"), null);
+        assertFalse(md2.contains("<!--"), md2);
+        assertTrue(md2.contains("&lt;!-- hides the rest &lt;details>"), md2);
     }
 
     @Test
