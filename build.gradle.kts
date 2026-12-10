@@ -15,6 +15,7 @@ sourceSets {
 
 dependencies {
     implementation("com.anthropic:anthropic-java:3.17.0")   // Claude API, for the AI verdict on stale repos
+    implementation("com.github.stephenc.jcip:jcip-annotations:1.0-1")   // TEST ONLY: throwaway PR for the @v1 action
 
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")

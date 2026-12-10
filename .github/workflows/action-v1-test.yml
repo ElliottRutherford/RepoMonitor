@@ -1,0 +1,16 @@
+# TEST ONLY (throwaway PR): uses the published @v1 tag exactly as another repo would.
+name: Action v1 test
+on:
+  pull_request:
+    paths: [build.gradle.kts]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ElliottRutherford/RepoMonitor@v1
+        with:
+          deps: build.gradle.kts
