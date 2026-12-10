@@ -1,6 +1,7 @@
 # Builds the desktop app on Windows, macOS and Linux and attaches all three to a release: runs when a release
 # is published, or by hand (Actions tab, "Run workflow") for an existing release tag such as v1.3.0. By hand
-# with "attach" off, it only builds, and keeps the files as this run's artifacts (a dry run).
+# with "attach" off, it is a dry run: it builds the branch it was started on (not the tag) and keeps the files
+# as this run's artifacts.
 name: Release builds
 
 on:
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to build and attach to, e.g. v1.3.0
+        description: Release tag to build and attach to, e.g. v1.3.0 (a dry run builds the branch instead)
         required: true
       attach:
         description: Attach the builds to the release (off = keep them as run artifacts only)
@@ -31,10 +32,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && !inputs.attach }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.DRY_RUN == 'true' && github.sha || env.TAG }}
 
       - uses: actions/setup-java@v6
         with:
@@ -43,6 +45,7 @@ jobs:
           cache: gradle
 
       - name: Check the tag matches the app version
+        if: env.DRY_RUN != 'true'
         shell: bash
         run: |
           version=$(sed -n 's/.*"--app-version", "\([^"]*\)".*/\1/p' build.gradle.kts)
