@@ -24,7 +24,7 @@ class DependenciesTest {
         Files.writeString(f, "x");
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Dependencies.read(f));
         assertEquals("Not a supported build file (use package.json, requirements.txt, pyproject.toml, Pipfile, pom.xml, "
-                + "build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile or composer.json)", e.getMessage());
+                + "build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile, composer.json, *.csproj or packages.config)", e.getMessage());
     }
 
     @Test
@@ -70,6 +70,22 @@ class DependenciesTest {
         Dependencies.Parsed now = new Dependencies.Parsed("cargo", List.of(dep("serde-json", "1", false)), List.of());
         Dependencies.Parsed base = new Dependencies.Parsed("cargo", List.of(dep("serde_json", "1", false)), List.of());
         assertEquals(java.util.Set.of(), Dependencies.newNames(now, base));
+    }
+
+    @Test
+    void dispatchesDotNet(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("Directory.Packages.props"),
+                "<Project><ItemGroup><PackageVersion Include=\"Serilog\" Version=\"4.1.0\" /></ItemGroup></Project>");
+        Path app = Files.createDirectories(dir.resolve("src").resolve("App"));
+        Files.writeString(app.resolve("App.csproj"),
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Serilog\" /></ItemGroup></Project>");
+        Files.writeString(dir.resolve("packages.config"), "<packages><package id=\"jQuery\" version=\"3.7.1\" /></packages>");
+        assertEquals(new Dependencies.Parsed("nuget", List.of(dep("Serilog", "4.1.0", false)), List.of()),
+                Dependencies.read(app.resolve("App.csproj")));
+        assertEquals(new Dependencies.Parsed("nuget", List.of(dep("jQuery", "3.7.1", false)), List.of()),
+                Dependencies.read(dir.resolve("packages.config")));
+        assertEquals("package", Dependencies.noun("nuget", 1));
+        assertEquals("packages", Dependencies.noun("nuget", 2));
     }
 
     @Test

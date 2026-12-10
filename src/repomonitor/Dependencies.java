@@ -87,7 +87,7 @@ final class Dependencies {
 
     /** "packages" for npm, "dependencies" for Maven (singular when count is 1). */
     static String noun(String ecosystem, int count) {
-        if (ecosystem.equals("npm") || ecosystem.equals("pypi") || ecosystem.equals("packagist")) return count == 1 ? "package" : "packages";
+        if (ecosystem.equals("npm") || ecosystem.equals("pypi") || ecosystem.equals("packagist") || ecosystem.equals("nuget")) return count == 1 ? "package" : "packages";
         if (ecosystem.equals("go")) return count == 1 ? "module" : "modules";
         if (ecosystem.equals("cargo")) return count == 1 ? "crate" : "crates";
         if (ecosystem.equals("rubygems")) return count == 1 ? "gem" : "gems";
@@ -144,10 +144,11 @@ final class Dependencies {
     static Parsed read(Path file) throws IOException {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         boolean requirements = name.contains("requirements") && name.endsWith(".txt");
-        if (!requirements && !List.of("package.json", "pyproject.toml", "pipfile", "pom.xml", "build.gradle", "build.gradle.kts",
-                "libs.versions.toml", "go.mod", "cargo.toml", "gemfile", "composer.json").contains(name)) {
+        boolean dotnetProject = name.endsWith(".csproj") || name.endsWith(".fsproj") || name.endsWith(".vbproj");
+        if (!requirements && !dotnetProject && !List.of("package.json", "pyproject.toml", "pipfile", "pom.xml", "build.gradle", "build.gradle.kts",
+                "libs.versions.toml", "go.mod", "cargo.toml", "gemfile", "composer.json", "packages.config").contains(name)) {
             throw new IllegalArgumentException("Not a supported build file (use package.json, requirements.txt, "
-                    + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile or composer.json)");
+                    + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile, composer.json, *.csproj or packages.config)");
         }
         String text;
         try {
@@ -156,6 +157,7 @@ final class Dependencies {
             throw new IllegalArgumentException("Not a valid " + name + ": it isn't UTF-8 text (save it as UTF-8)");
         }
         if (requirements) return PythonFiles.requirements(text, name.contains("dev") || name.contains("test"));
+        if (dotnetProject) return DotNetFiles.project(text, centralNear(file));
         return switch (name) {
             case "package.json" -> new Parsed("npm", NpmRegistry.parse(text), List.of());
             case "pyproject.toml" -> PythonFiles.pyproject(text);
@@ -166,9 +168,25 @@ final class Dependencies {
             case "cargo.toml" -> CargoFiles.parse(text);
             case "gemfile" -> RubyFiles.parse(text);
             case "composer.json" -> PhpFiles.parse(text);
+            case "packages.config" -> DotNetFiles.packagesConfig(text);
             case "build.gradle", "build.gradle.kts" -> JavaBuildFiles.gradle(text, catalogNear(file));
             default -> throw new IllegalStateException("unreachable: " + name);
         };
+    }
+
+    /** Directory.Packages.props (central package versions) in the project's folder or up to 3 folders above. */
+    private static DotNetFiles.Central centralNear(Path project) throws IOException {
+        Path dir = project.toAbsolutePath().getParent();
+        for (int up = 0; up <= 3 && dir != null; up++, dir = dir.getParent()) {
+            Path props = dir.resolve("Directory.Packages.props");
+            if (!Files.isRegularFile(props)) continue;
+            try {
+                return DotNetFiles.central(Files.readString(props, StandardCharsets.UTF_8).replaceFirst("^\uFEFF", ""));
+            } catch (MalformedInputException e) {
+                throw new IllegalArgumentException("Not a valid Directory.Packages.props: it isn't UTF-8 text (save it as UTF-8)");
+            }
+        }
+        return DotNetFiles.Central.NONE;
     }
 
     /** The version catalog (gradle/libs.versions.toml) in the build file's folder or up to 3 folders above. */
