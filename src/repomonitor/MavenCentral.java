@@ -72,8 +72,11 @@ final class MavenCentral {
                     if (repo != null) return Resolution.repo(repo);
                     if (firstHost == null) firstHost = NpmRegistry.hostOf(u);
                 }
+                // Maven inherits scm only when a POM has none, so its own non-GitHub scm ends the search.
+                boolean ownScm = !(JavaBuildFiles.text(scm, "url") + JavaBuildFiles.text(scm, "connection")
+                        + JavaBuildFiles.text(scm, "developerConnection")).isBlank();
                 Element parent = JavaBuildFiles.children(pom, "parent").stream().findFirst().orElse(null);
-                if (parent == null) break;
+                if (parent == null || ownScm) break;
                 group = JavaBuildFiles.text(parent, "groupId");
                 artifact = JavaBuildFiles.text(parent, "artifactId");
                 version = JavaBuildFiles.text(parent, "version");

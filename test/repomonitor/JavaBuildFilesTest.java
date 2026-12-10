@@ -154,6 +154,42 @@ class JavaBuildFilesTest {
     }
 
     @Test
+    void gradleVariableVersionStillReadsTheName() {
+        Dependencies.Parsed p = JavaBuildFiles.gradle("""
+                dependencies {
+                    implementation("com.squareup.okhttp3:okhttp:$okhttpVersion")
+                    implementation("org.a:x:${libs.versions.x.get()}")
+                }""", Map.of());
+        assertEquals(List.of("com.squareup.okhttp3:okhttp", "org.a:x"), names(p));
+        assertEquals(List.of(), unread(p));
+    }
+
+    @Test
+    void gradleBuildscriptClasspathIsNotAProjectDependency() {
+        Dependencies.Parsed p = JavaBuildFiles.gradle("""
+                buildscript {
+                    dependencies { classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.0") }
+                }
+                dependencies { implementation("org.a:x:1") }""", Map.of());
+        assertEquals(List.of("org.a:x"), names(p));
+        assertEquals(List.of("classpath(\"org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.0\") -> build plugin, not checked"),
+                unread(p));
+    }
+
+    @Test
+    void gradleKotlinMultiplatformSourceSets() {
+        Dependencies.Parsed p = JavaBuildFiles.gradle("""
+                kotlin {
+                    sourceSets {
+                        commonMain.dependencies { implementation("io.ktor:ktor-client-core:2.3.0") }
+                        commonTest.dependencies { implementation(kotlin("test")) }
+                    }
+                }""", Map.of());
+        assertEquals(List.of("io.ktor:ktor-client-core"), names(p));
+        assertEquals(1, p.unread().size());
+    }
+
+    @Test
     void gradleOnlyInsideDependenciesBlocks() {
         Dependencies.Parsed p = JavaBuildFiles.gradle("""
                 plugins { id("org.no:plugin:1") }

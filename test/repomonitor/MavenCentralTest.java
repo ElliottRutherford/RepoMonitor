@@ -92,16 +92,28 @@ class MavenCentralTest {
     }
 
     @Test
-    void parentAfterNonGitHubScm() throws Exception {
+    void ownNonGitHubScmIsNotReplacedByTheParents() throws Exception {
+        // commons-lang3: scm on gitbox, a distant parent (org.apache:apache) on GitHub. Maven only inherits scm
+        // when the child has none, so the parent's repo is not the child's.
+        MavenCentral c = central();
+        release("o", "lab", "1");
+        pom("o", "lab", "1", "<scm><url>https://gitlab.com/o/lab</url></scm>"
+                + "<parent><groupId>o</groupId><artifactId>p</artifactId><version>2</version></parent>");
+        pom("o", "p", "2", "<scm><url>https://github.com/o/p</url></scm>");
+        assertEquals(Dependencies.Resolution.none("repository not on GitHub: gitlab.com"), resolve(c, "o:lab"));
+    }
+
+    @Test
+    void homepageOnlyStillFollowsTheParent() throws Exception {
         MavenCentral c = central();
         release("o", "r", "1");
-        pom("o", "r", "1", "<scm><url>https://gitlab.com/o/r</url></scm>"
+        pom("o", "r", "1", "<url>https://example.com/r</url>"
                 + "<parent><groupId>o</groupId><artifactId>p</artifactId><version>2</version></parent>");
         pom("o", "p", "2", "<scm><url>https://github.com/o/p</url></scm>");
         assertEquals("o/p", resolve(c, "o:r").repo());
 
         release("o", "lab", "1");
-        pom("o", "lab", "1", "<scm><url>https://gitlab.com/o/lab</url></scm>"
+        pom("o", "lab", "1", "<url>https://gitlab.com/o/lab</url>"
                 + "<parent><groupId>o</groupId><artifactId>labparent</artifactId><version>1</version></parent>");
         pom("o", "labparent", "1", "<url>https://bitbucket.org/o/x</url>");
         assertEquals("repository not on GitHub: gitlab.com", resolve(c, "o:lab").reason());

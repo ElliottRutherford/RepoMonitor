@@ -94,7 +94,7 @@ final class JavaBuildFiles {
 
     static final String NOT_READ = "not a Maven dependency this tool can read";
 
-    private static final Pattern DEPENDENCIES_BLOCK = Pattern.compile("(?<![\\w.$])dependencies\\s*\\{");
+    private static final Pattern DEPENDENCIES_BLOCK = Pattern.compile("(?<![\\w$])dependencies\\s*\\{");
     private static final Pattern CONFIG = Pattern.compile("^([A-Za-z_]\\w*)");
     private static final Pattern STRING = Pattern.compile("\"([^\"\\n]*)\"|'([^'\\n]*)'");
     private static final Pattern COORDINATE = Pattern.compile("^([^:\\s]+):([^:\\s@]+)(?:[:@].*)?$");
@@ -126,7 +126,12 @@ final class JavaBuildFiles {
 
     private static void read(String statement, Map<String, String> catalog, List<Dependency> deps, List<Unmapped> unread) {
         Matcher config = CONFIG.matcher(statement);
-        boolean dev = config.find() && config.group(1).startsWith("test");
+        boolean found = config.find();
+        boolean dev = found && config.group(1).startsWith("test");
+        if (found && config.group(1).equals("classpath")) {
+            unread.add(new Unmapped(new Dependency(statement, "", false), "build plugin, not checked"));
+            return;
+        }
         Matcher group = MAP_GROUP.matcher(statement);
         Matcher name = MAP_NAME.matcher(statement);
         if (group.find() && name.find()) {
@@ -138,7 +143,7 @@ final class JavaBuildFiles {
             String literal = s.group(1) != null ? s.group(1) : s.group(2);
             Matcher c = COORDINATE.matcher(literal);
             if (c.matches()) {
-                if (literal.contains("$")) unread.add(new Unmapped(new Dependency(literal, "", dev), VARIABLE));
+                if ((c.group(1) + c.group(2)).contains("$")) unread.add(new Unmapped(new Dependency(literal, "", dev), VARIABLE));
                 else deps.add(new Dependency(c.group(1) + ":" + c.group(2), literal, dev));
                 return;
             }
