@@ -57,7 +57,7 @@ GitHub API calls each. Untick **Suggest active forks of stale repos**, or pass `
 Point it at a build file and it checks the GitHub repo behind each direct dependency, so you see which
 of your dependencies nobody maintains anymore. It reads `package.json` (npm), `requirements*.txt` and
 `pyproject.toml` and `Pipfile` (Python), `pom.xml` (Maven), `build.gradle` / `build.gradle.kts` (Gradle),
-`libs.versions.toml` (a Gradle version catalog), `go.mod` (Go), `Cargo.toml` (Rust) and `Gemfile` (Ruby).
+`libs.versions.toml` (a Gradle version catalog), `go.mod` (Go), `Cargo.toml` (Rust), `Gemfile` (Ruby) and `composer.json` (PHP).
 
 - **Desktop app:** **Load dependencies…** next to "Load from file…". The repos are added to the list, a
   **Dependency** column shows which dependency each repo came from, and a dialog lists any it couldn't map.
@@ -103,11 +103,17 @@ How it works:
   Lines a text reader can't follow, such as gem names in variables, are skipped. `Gemfile.lock` isn't read. Each
   gem is looked up at `rubygems.org/api/v1/gems/<name>.json`, and its source code link (then its homepage, then
   its bug tracker) gives the repo. RubyGems allows 10 requests per second, so lookups are spaced 0.1 s apart.
+- **PHP:** `composer.json`'s `require` and `require-dev` (marked `(dev)`) are read; PHP itself, extensions
+  (`ext-*`, `lib-*`) and Composer's own entries are skipped. Each package is looked up in Packagist's static file
+  `repo.packagist.org/p2/<vendor>/<name>.json`: the newest version's source link (then its support link, then its
+  homepage) gives the repo. Packages from custom `repositories` (local folders, private servers) can't be told
+  apart by name, so they are still looked up on Packagist; if `"packagist.org": false` turns Packagist off, every
+  package is listed as not checked. `composer.lock` isn't read.
 - Dependencies from one repo (such as `@babel/*` or the Jackson modules) are checked once.
-- Only dependency names go to npm, PyPI, Maven Central, crates.io, RubyGems or a Go module's own domain; your GitHub token
+- Only dependency names go to npm, PyPI, Maven Central, crates.io, RubyGems, Packagist or a Go module's own domain; your GitHub token
   never does.
 - Dependencies that can't be checked are listed with the reason, for example `not found on npm`,
-  `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `not found on RubyGems`, `no repository listed`, `repository not on GitHub: <host>`,
+  `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `not found on RubyGems`, `not found on Packagist`, `no repository listed`, `repository not on GitHub: <host>`,
   `local or non-registry dependency`, `name set by a variable` or
   `not a Maven dependency this tool can read` (such as `project(":core")` or `files(...)`).
 
@@ -278,7 +284,7 @@ jobs:
 - This repository must be public for other people's repos, or any public repo, to use the action. While
   it is private, it works only from its owner's other *private* repos, after allowing it under
   Settings → Actions → General → Access.
-- If the registry (npm, PyPI, Maven Central, crates.io or RubyGems) can't be reached, the dependencies it couldn't look up are
+- If the registry (npm, PyPI, Maven Central, crates.io, RubyGems or Packagist) can't be reached, the dependencies it couldn't look up are
   listed in the report and the run fails, rather than passing without checking them.
 - `.github/workflows/action-self-test.yml` runs the action on this project's own `build.gradle.kts`.
 
