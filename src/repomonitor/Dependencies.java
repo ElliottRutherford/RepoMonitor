@@ -192,6 +192,7 @@ final class Dependencies {
             case "npm" -> new NpmRegistry()::resolve;
             case "pypi" -> new PyPI()::resolve;
             case "go" -> new GoModules()::resolve;
+            case "cargo" -> new CratesIo()::resolve;
             default -> new MavenCentral()::resolve;
         };
         return map(p.deps(), p.unread(), resolve, progress);
