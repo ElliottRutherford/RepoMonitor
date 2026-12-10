@@ -208,7 +208,8 @@ class MainTest {
     void markdownFirstHistoryRun() {
         Checker.Report report = new Checker.Report(List.of(checked("o/a", 10, null)), 0, null);
         String md = Main.markdown("pom.xml", report, 6, mapping("o/a", "a"), null, Map.of("o/a", History.Change.FIRST_CHECK), null);
-        assertTrue(md.contains("First run with history: changes since this run will show from the next one."), md);
+        assertTrue(md.contains("No earlier run with months = 6 in the saved history: changes since this run will show "
+                + "from the next one."), md);
     }
 
     @Test
@@ -225,5 +226,20 @@ class MainTest {
         assertTrue(Main.failsOnChanges(false, outage));
         assertTrue(!Main.failsOnChanges(false, mapping("o/a", "a")));
         assertTrue(Main.failsOnChanges(true, null));
+    }
+
+    @Test
+    void markdownNamesNewProblemDependencies() {
+        Checker.Report report = new Checker.Report(List.of(checked("o/fresh", 10, null), checked("o/added", 400, null),
+                failed("o/missing", "GitHub API 404: not found")), 0, null);
+        Map<String, History.Change> changes = new LinkedHashMap<>();
+        changes.put("o/fresh", History.Change.FIRST_CHECK);
+        changes.put("o/added", History.Change.FIRST_CHECK);
+        changes.put("o/missing", History.Change.FIRST_CHECK);
+        String md = Main.markdown("pom.xml", report, 6, mapping("o/fresh", "g:fresh", "o/added", "g:added", "o/missing", "g:missing"),
+                null, changes, LAST);
+        assertTrue(md.contains("- 🔴 New, stale: [o/added](https://github.com/o/added) (g:added)"), md);
+        assertTrue(md.contains("- ⚠️ New, error: [o/missing](https://github.com/o/missing) (g:missing)"), md);
+        assertTrue(!md.contains(": [o/fresh]") && !md.contains("No changes since"), md);
     }
 }

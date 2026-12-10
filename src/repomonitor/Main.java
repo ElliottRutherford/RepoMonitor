@@ -367,7 +367,7 @@ public class Main {
             md.append(stale).append(" of ").append(results.size()).append(" repos look unmaintained (no upkeep by a person in ")
                     .append(months).append("+ months)")
                     .append(errors > 0 ? ", " + errors + " could not be checked.\n\n" : ".\n\n");
-            if (changes != null) md.append(changesSection(results, m, changes, lastRun));
+            if (changes != null) md.append(changesSection(results, m, changes, lastRun, months));
             results.sort(java.util.Comparator.comparingInt(r -> rank(r, m, newNames)));   // stable: keeps check order
             md.append("| Status | Repository | Dependency | Last upkeep | Note |\n|---|---|---|---|---|\n");
             for (Checker.Result r : results) {
@@ -415,15 +415,27 @@ public class Main {
 
     /** "### What changed since the last run": newly stale, new errors, recovered, each with its dependencies. */
     private static String changesSection(List<Checker.Result> results, Dependencies.Mapping m,
-                                         Map<String, History.Change> changes, java.time.LocalDate lastRun) {
-        if (lastRun == null) return "First run with history: changes since this run will show from the next one.\n\n";
+                                         Map<String, History.Change> changes, java.time.LocalDate lastRun, int months) {
+        if (lastRun == null) {   // also when the history only has runs with another --months: those don't compare
+            return "No earlier run with months = " + months + " in the saved history: changes since this run will show "
+                   + "from the next one.\n\n";
+        }
         StringBuilder sb = new StringBuilder();
-        for (History.Change c : List.of(History.Change.NEWLY_STALE, History.Change.NEW_ERROR, History.Change.RECOVERED)) {
-            String icon = c == History.Change.NEWLY_STALE ? "🔴" : c == History.Change.NEW_ERROR ? "⚠️" : "🟢";
+        // newly checked repos count too when they are stale or failing: they fail --fail-on changes
+        for (String kind : List.of("newly stale", "new error", "new stale", "new failing", "recovered")) {
             for (Checker.Result r : results) {
-                if (changes.get(r.repo()) != c) continue;
+                History.Change c = changes.get(r.repo());
+                boolean failing = r.health() == null;
+                String label = switch (kind) {
+                    case "newly stale" -> c == History.Change.NEWLY_STALE ? "🔴 Newly stale" : null;
+                    case "new error" -> c == History.Change.NEW_ERROR ? "⚠️ New error" : null;
+                    case "new stale" -> c == History.Change.FIRST_CHECK && !failing && r.stale() ? "🔴 New, stale" : null;
+                    case "new failing" -> c == History.Change.FIRST_CHECK && failing ? "⚠️ New, error" : null;
+                    default -> c == History.Change.RECOVERED ? "🟢 Recovered" : null;
+                };
+                if (label == null) continue;
                 List<String> names = m.repos().getOrDefault(r.repo(), List.of()).stream().map(d -> cell(d.name())).toList();
-                sb.append("- ").append(icon).append(' ').append(c.label).append(": [").append(r.repo())
+                sb.append("- ").append(label).append(": [").append(r.repo())
                         .append("](https://github.com/").append(r.repo()).append(")")
                         .append(names.isEmpty() ? "" : " (" + String.join(", ", names) + ")").append('\n');
             }
