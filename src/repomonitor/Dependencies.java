@@ -86,6 +86,7 @@ final class Dependencies {
     /** "packages" for npm, "dependencies" for Maven (singular when count is 1). */
     static String noun(String ecosystem, int count) {
         if (ecosystem.equals("npm") || ecosystem.equals("pypi")) return count == 1 ? "package" : "packages";
+        if (ecosystem.equals("go")) return count == 1 ? "module" : "modules";
         return count == 1 ? "dependency" : "dependencies";
     }
 
@@ -140,9 +141,9 @@ final class Dependencies {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         boolean requirements = name.contains("requirements") && name.endsWith(".txt");
         if (!requirements && !List.of("package.json", "pyproject.toml", "pipfile", "pom.xml", "build.gradle", "build.gradle.kts",
-                "libs.versions.toml").contains(name)) {
+                "libs.versions.toml", "go.mod").contains(name)) {
             throw new IllegalArgumentException("Not a supported build file (use package.json, requirements.txt, "
-                    + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts) or libs.versions.toml)");
+                    + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml or go.mod)");
         }
         String text;
         try {
@@ -157,6 +158,7 @@ final class Dependencies {
             case "pipfile" -> PythonFiles.pipfile(text);
             case "pom.xml" -> JavaBuildFiles.pom(text);
             case "libs.versions.toml" -> JavaBuildFiles.catalogFile(text);
+            case "go.mod" -> GoModules.parse(text);
             case "build.gradle", "build.gradle.kts" -> JavaBuildFiles.gradle(text, catalogNear(file));
             default -> throw new IllegalStateException("unreachable: " + name);
         };
