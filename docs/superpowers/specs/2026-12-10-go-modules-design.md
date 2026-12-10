@@ -1,6 +1,6 @@
 # Go modules (go.mod) — design
 
-Approach A (look up non-GitHub module paths) chosen by the user on 2026-12-10. Design awaiting approval.
+Approved by the user on 2026-12-10 (approach A: look up non-GitHub module paths).
 
 ## Why
 Repo Health Monitor checks the GitHub repos behind npm, Python, Maven and Gradle dependencies. Go is the next
