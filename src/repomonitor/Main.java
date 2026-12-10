@@ -34,6 +34,7 @@ public class Main {
               --no-fork-search    don't look for active forks of stale repos
               --include-forks     with owner/*, also check forks
               --include-archived  with owner/*, also check archived repos
+              --npm FILE          also check the GitHub repos behind a package.json's dependencies
               --max N             check at most N repos per run (default %d)
               --history DIR       save this run in DIR and report what changed since earlier runs
                                   (keeps the last %d runs)
@@ -57,6 +58,7 @@ public class Main {
         boolean archived = false;
         Path historyDir = null;
         boolean failOnChanges = false;
+        Path npmFile = null;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--help", "-h" -> {
@@ -83,6 +85,11 @@ public class Main {
                     }
                     failOnChanges = mode.equals("changes");
                 }
+                case "--npm" -> {
+                    if (i + 1 >= args.length) usageError("--npm needs a package.json file.");
+                    if (npmFile != null) usageError("Give --npm only once.");
+                    npmFile = Path.of(args[++i]);
+                }
                 case "--no-ai" -> useAi = false;
                 case "--no-fork-search" -> findForks = false;
                 case "--include-forks" -> forks = true;
@@ -95,6 +102,14 @@ public class Main {
                         usageError(e.getMessage() + ".");
                     }
                 }
+            }
+        }
+        NpmRegistry.Mapping npm = null;
+        if (npmFile != null) {
+            npm = loadNpm(npmFile);
+            targets.addAll(npm.repos().keySet());
+            if (targets.isEmpty() && npm.packageCount() > 0) {
+                usageError("None of the npm packages could be mapped to a GitHub repo.");
             }
         }
         if (targets.isEmpty()) usageError("Give at least one repo (owner/name) or owner/*.");
@@ -141,9 +156,57 @@ public class Main {
                 System.err.println("Could not save history in " + historyDir + ": " + e.getMessage());
             }
         }
-        print(report, months, changes);
+        print(report, months, changes, npm);
         boolean problem = failOnChanges ? worse : report.stale() > 0 || report.errors() > 0;
         System.exit(problem ? 1 : 0);
+    }
+
+    /** Reads and maps a package.json, printing what was found; exits 2 if the file can't be read. */
+    private static NpmRegistry.Mapping loadNpm(Path file) {
+        List<NpmRegistry.Dependency> deps;
+        try {
+            deps = NpmRegistry.parse(java.nio.file.Files.readString(file));
+        } catch (java.io.IOException | IllegalArgumentException e) {
+            String why = e instanceof java.nio.file.NoSuchFileException ? "no such file" : e.getMessage();
+            usageError("Could not read " + file + ": " + why);
+            return null;
+        }
+        if (deps.isEmpty()) {
+            System.out.println("npm: no dependencies found in " + file + ".");
+            System.out.println();
+            return new NpmRegistry.Mapping(Map.of(), List.of());
+        }
+        System.err.println("Looking up " + deps.size() + " npm packages...");
+        try {
+            NpmRegistry.Mapping m = new NpmRegistry().map(deps);
+            System.out.println(npmSummary(m));
+            return m;
+        } catch (InterruptedException e) {
+            System.exit(130);
+            return null;
+        }
+    }
+
+    /** "npm: 42 packages, 38 mapped to 35 repos, 4 not mapped:" and one line per unmapped package. */
+    static String npmSummary(NpmRegistry.Mapping m) {
+        int total = m.packageCount();
+        int mapped = total - m.unmapped().size();
+        int repos = m.repos().size();
+        StringBuilder sb = new StringBuilder("npm: " + total + (total == 1 ? " package, " : " packages, ")
+                + mapped + " mapped to " + repos + (repos == 1 ? " repo" : " repos"));
+        if (m.unmapped().isEmpty()) return sb.append(".\n").toString();
+        sb.append(", ").append(m.unmapped().size()).append(" not mapped:\n");
+        for (NpmRegistry.Unmapped u : m.unmapped()) {
+            sb.append("  ").append(u.dependency().name()).append(u.dependency().dev() ? " (dev)" : "")
+                    .append("  ").append(u.reason()).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** "  (express)" after a repo that came from --npm, "" otherwise. */
+    private static String packages(NpmRegistry.Mapping npm, String repo) {
+        String label = npm == null ? "" : npm.label(repo);
+        return label.isEmpty() ? "" : "  (" + label + ")";
     }
 
     /** "Changes since the last run" section, printed first so it is what people read. */
@@ -173,7 +236,8 @@ public class Main {
     }
 
     /** One line per repo, then full details for the stale ones and the errors. */
-    private static void print(Checker.Report report, int months, Map<String, History.Change> changes) {
+    private static void print(Checker.Report report, int months, Map<String, History.Change> changes,
+                              NpmRegistry.Mapping npm) {
         List<Checker.Result> results = report.results();
         int width = results.stream().mapToInt(r -> r.repo().length()).max().orElse(10);
         for (Checker.Result r : results) {
@@ -193,7 +257,7 @@ public class Main {
             }
             History.Change c = changes.getOrDefault(r.repo(), History.Change.NONE);
             String mark = c == History.Change.NONE || c == History.Change.FIRST_CHECK ? "" : "  [" + c.label + "]";
-            System.out.printf("%s  %-" + width + "s  %s%s%n", label, r.repo(), rest, mark);
+            System.out.printf("%s  %-" + width + "s  %s%s%s%n", label, r.repo(), rest, mark, packages(npm, r.repo()));
         }
 
         for (Checker.Result r : results) {
@@ -201,8 +265,8 @@ public class Main {
             RepoHealth h = r.health();
             System.out.println();
             System.out.println("=".repeat(60));
-            System.out.printf("%s  STALE (no upkeep by a person in %d+ months)%s%n",
-                    h.fullName(), months, h.archived() ? " [archived]" : "");
+            System.out.printf("%s%s  STALE (no upkeep by a person in %d+ months)%s%n",
+                    h.fullName(), packages(npm, r.repo()), months, h.archived() ? " [archived]" : "");
             System.out.println("  Signals: " + signalSummary(h));
             System.out.println("  Open issues + PRs: " + h.openIssueCount());
             if (h.activeForks() != null) {
