@@ -170,6 +170,45 @@ class PythonFilesTest {
         assertEquals(List.of(), unread(p));
     }
 
+    // ---------- Pipfile ----------
+
+    @Test
+    void pipfile() {
+        Dependencies.Parsed p = PythonFiles.pipfile("""
+                [[source]]
+                url = "https://pypi.org/simple"
+                verify_ssl = true
+                name = "pypi"
+
+                [packages]
+                requests = "*"
+                "Flask-Login" = ">=0.6"
+                django = {version = ">=4.2", extras = ["argon2"]}
+                mylib = {git = "https://github.com/o/mylib.git", ref = "main"}
+                local = {path = "./lib", editable = true}
+                wheel-file = {file = "https://example.com/x-1.0.whl"}
+
+                [dev-packages]
+                pytest = "*"
+
+                [requires]
+                python_version = "3.12"
+
+                [scripts]
+                serve = "python manage.py runserver"
+                """);
+        assertEquals("pypi", p.ecosystem());
+        assertEquals(List.of("requests", "Flask-Login", "django", "mylib", "pytest(dev)"), names(p));
+        assertEquals(">=0.6", p.deps().get(1).spec());
+        assertEquals(List.of("local -> " + NpmRegistry.NON_REGISTRY, "wheel-file -> " + NpmRegistry.NON_REGISTRY),
+                unread(p));
+    }
+
+    @Test
+    void pyprojectIgnoresPipfileTables() {
+        assertEquals(List.of(), names(PythonFiles.pyproject("[packages]\nrequests = \"*\"\n")));
+    }
+
     @Test
     void normalizeLikePyPI() {
         assertEquals("flask-login", PythonFiles.normalize("Flask_Login"));

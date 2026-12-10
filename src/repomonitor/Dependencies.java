@@ -110,10 +110,10 @@ final class Dependencies {
     static Parsed read(Path file) throws IOException {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         boolean requirements = name.contains("requirements") && name.endsWith(".txt");
-        if (!requirements && !List.of("package.json", "pyproject.toml", "pom.xml", "build.gradle", "build.gradle.kts",
+        if (!requirements && !List.of("package.json", "pyproject.toml", "pipfile", "pom.xml", "build.gradle", "build.gradle.kts",
                 "libs.versions.toml").contains(name)) {
             throw new IllegalArgumentException("Not a supported build file (use package.json, requirements.txt, "
-                    + "pyproject.toml, pom.xml, build.gradle(.kts) or libs.versions.toml)");
+                    + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts) or libs.versions.toml)");
         }
         String text;
         try {
@@ -125,6 +125,7 @@ final class Dependencies {
         return switch (name) {
             case "package.json" -> new Parsed("npm", NpmRegistry.parse(text), List.of());
             case "pyproject.toml" -> PythonFiles.pyproject(text);
+            case "pipfile" -> PythonFiles.pipfile(text);
             case "pom.xml" -> JavaBuildFiles.pom(text);
             case "libs.versions.toml" -> JavaBuildFiles.catalogFile(text);
             case "build.gradle", "build.gradle.kts" -> JavaBuildFiles.gradle(text, catalogNear(file));

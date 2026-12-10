@@ -35,7 +35,7 @@ public class Main {
               --include-forks     with owner/*, also check forks
               --include-archived  with owner/*, also check archived repos
               --deps FILE         also check the GitHub repos behind a build file's dependencies
-                                  (package.json, requirements*.txt, pyproject.toml, pom.xml,
+                                  (package.json, requirements*.txt, pyproject.toml, Pipfile, pom.xml,
                                   build.gradle(.kts), libs.versions.toml)
               --npm FILE          same as --deps
               --max N             check at most N repos per run (default %d)

@@ -49,7 +49,7 @@ GitHub API calls each. Untick **Suggest active forks of stale repos**, or pass `
 ## Check a project's dependencies
 Point it at a build file and it checks the GitHub repo behind each direct dependency, so you see which
 of your dependencies nobody maintains anymore. It reads `package.json` (npm), `requirements*.txt` and
-`pyproject.toml` (Python), `pom.xml` (Maven), `build.gradle` / `build.gradle.kts` (Gradle) and
+`pyproject.toml` and `Pipfile` (Python), `pom.xml` (Maven), `build.gradle` / `build.gradle.kts` (Gradle) and
 `libs.versions.toml` (a Gradle version catalog).
 
 - **Desktop app:** **Load dependencies…** next to "Load from file…". The repos are added to the list, a
@@ -68,7 +68,8 @@ How it works:
   github.com git URL) need no lookup.
 - **Python:** each package is looked up at `pypi.org/pypi/<name>/json`. Its source or repository link
   (or any github.com link, then the homepage) gives the GitHub repo. `pyproject.toml` is read from
-  `[project]` dependencies and optional-dependencies, `[dependency-groups]` and Poetry's dependency tables.
+  `[project]` dependencies and optional-dependencies, `[dependency-groups]` and Poetry's dependency tables;
+  a `Pipfile` from `[packages]` and `[dev-packages]` (`Pipfile.lock` isn't read).
   Entries in a `requirements-dev.txt` or `requirements-test.txt`, test/dev/lint/docs groups and Poetry dev
   groups are marked `(dev)`. `-r` includes aren't followed: load each file on its own. `setup.py` isn't
   read, because it's code.

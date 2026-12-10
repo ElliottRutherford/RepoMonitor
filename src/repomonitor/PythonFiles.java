@@ -81,6 +81,15 @@ final class PythonFiles {
      * shortcut: a line scanner for the TOML these tables use, not a full TOML reader; upgrade if real files break it.
      */
     static Parsed pyproject(String text) {
+        return scan(text, false);
+    }
+
+    /** A Pipfile: [packages] and [dev-packages]. */
+    static Parsed pipfile(String text) {
+        return scan(text, true);
+    }
+
+    private static Parsed scan(String text, boolean pipfile) {
         List<Dependency> deps = new ArrayList<>();
         List<Unmapped> unread = new ArrayList<>();
         String section = "";
@@ -95,13 +104,17 @@ final class PythonFiles {
             if (!m.matches()) continue;
             StringBuilder value = new StringBuilder(m.group(2));
             while (unbalanced(value) && i + 1 < lines.length) value.append(' ').append(withoutComment(lines[++i]));
-            entry(section, m.group(1).replaceAll("^[\"']|[\"']$", ""), value.toString().strip(), deps, unread);
+            entry(pipfile, section, m.group(1).replaceAll("^[\"']|[\"']$", ""), value.toString().strip(), deps, unread);
         }
         return new Parsed("pypi", deps, unread);
     }
 
-    private static void entry(String section, String key, String value, List<Dependency> deps, List<Unmapped> unread) {
-        if (section.equals("project") && key.equals("dependencies")) {
+    private static void entry(boolean pipfile, String section, String key, String value,
+                              List<Dependency> deps, List<Unmapped> unread) {
+        if (pipfile) {
+            if (section.equals("packages")) nameTable(key, value, false, deps, unread);
+            else if (section.equals("dev-packages")) nameTable(key, value, true, deps, unread);
+        } else if (section.equals("project") && key.equals("dependencies")) {
             for (String s : strings(value)) pep508(s, false, deps, unread);
         } else if (section.equals("project.optional-dependencies")) {
             for (String s : strings(value)) pep508(s, DEV_GROUPS.contains(key.toLowerCase(Locale.ROOT)), deps, unread);
@@ -114,17 +127,22 @@ final class PythonFiles {
             else if (section.equals("tool.poetry.dev-dependencies")) dev = true;
             else if (group.matches()) dev = !group.group(1).equals("main");
             else return;
-            if (key.equalsIgnoreCase("python")) return;
-            if (!value.startsWith("{")) {
-                List<String> s = strings(value);
-                deps.add(new Dependency(key, s.isEmpty() ? "" : s.get(0), dev));
-            } else if (!inline(value, "git").isEmpty()) {
-                url(key, inline(value, "git"), dev, deps, unread);
-            } else if (!inline(value, "path").isEmpty() || !inline(value, "url").isEmpty()) {
-                unread.add(new Unmapped(new Dependency(key, "", dev), NpmRegistry.NON_REGISTRY));
-            } else {
-                deps.add(new Dependency(key, inline(value, "version"), dev));
-            }
+            if (!key.equalsIgnoreCase("python")) nameTable(key, value, dev, deps, unread);
+        }
+    }
+
+    /** One `name = "version"` or `name = { version = …, git = …, path = … }` entry (Poetry, Pipfile). */
+    private static void nameTable(String key, String value, boolean dev, List<Dependency> deps, List<Unmapped> unread) {
+        if (!value.startsWith("{")) {
+            List<String> s = strings(value);
+            deps.add(new Dependency(key, s.isEmpty() ? "" : s.get(0), dev));
+        } else if (!inline(value, "git").isEmpty()) {
+            url(key, inline(value, "git"), dev, deps, unread);
+        } else if (!inline(value, "path").isEmpty() || !inline(value, "url").isEmpty()
+                || !inline(value, "file").isEmpty()) {
+            unread.add(new Unmapped(new Dependency(key, "", dev), NpmRegistry.NON_REGISTRY));
+        } else {
+            deps.add(new Dependency(key, inline(value, "version"), dev));
         }
     }
 
