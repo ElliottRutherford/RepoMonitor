@@ -53,7 +53,15 @@ jobs:
 
       - name: Test and build the app
         shell: bash
-        run: chmod +x gradlew && ./gradlew --no-daemon --quiet test packageApp
+        run: chmod +x gradlew && ./gradlew --no-daemon --console=plain test packageApp   # not --quiet: it hides which tests failed
+
+      - name: Keep the test report if tests failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report-${{ runner.os }}
+          path: build/reports/tests/test
+          retention-days: 7
 
       - name: Pack it
         shell: bash
