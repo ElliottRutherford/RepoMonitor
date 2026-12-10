@@ -111,4 +111,14 @@ class PackagistTest {
             assertTrue(Dependencies.lookupFailed(new Dependencies.Unmapped(new Dependencies.Dependency("x", "", false), r.reason())));
         }
     }
+
+    @Test
+    void devOnlyPackagesUseTheDevFile() throws Exception {
+        Packagist p = packagist();
+        answers.put("/p2/roave/security-advisories.json", "{\"packages\": {\"roave/security-advisories\": []}}");
+        answers.put("/p2/roave/security-advisories~dev.json", "{\"packages\": {\"roave/security-advisories\": "
+                + "[{\"version\": \"dev-latest\", \"source\": {\"url\": \"https://github.com/Roave/SecurityAdvisories.git\"}}]}}");
+        assertEquals(Dependencies.Resolution.repo("Roave/SecurityAdvisories"), resolve(p, "roave/security-advisories"));
+        assertEquals(List.of("/p2/roave/security-advisories.json", "/p2/roave/security-advisories~dev.json"), requested);
+    }
 }

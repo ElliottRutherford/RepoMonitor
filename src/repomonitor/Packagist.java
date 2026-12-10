@@ -38,26 +38,29 @@ final class Packagist {
     Resolution resolve(Dependency d) {
         String name = d.name().toLowerCase(Locale.ROOT);
         if (!NAME.matcher(name).matches()) return Resolution.none("not found on Packagist");
-        HttpResponse<String> response;
-        try {
-            response = http.send(HttpRequest.newBuilder(URI.create(base + "/p2/" + name + ".json"))
-                    .timeout(Duration.ofSeconds(20))
-                    .header("Accept", "application/json").header("User-Agent", CratesIo.USER_AGENT).build(),
-                    HttpResponse.BodyHandlers.ofString());
-        } catch (IOException e) {
-            String why = e.getMessage() == null || e.getMessage().isBlank() ? e.getClass().getSimpleName() : e.getMessage();
-            return Resolution.none("Packagist error: " + why);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return Resolution.none("Packagist error: interrupted");
-        }
-        if (response.statusCode() == 404) return Resolution.none("not found on Packagist");
-        if (response.statusCode() != 200) return Resolution.none("Packagist error: " + response.statusCode());
-        Object newest;
-        try {
-            newest = Json.at(Json.parse(response.body()), "packages", name, 0);   // versions are listed newest first
-        } catch (RuntimeException e) {
-            return Resolution.none("Packagist error: unreadable answer");
+        Object newest = null;
+        for (String file : new String[] {name, name + "~dev"}) {   // packages with no tagged release live in ~dev
+            HttpResponse<String> response;
+            try {
+                response = http.send(HttpRequest.newBuilder(URI.create(base + "/p2/" + file + ".json"))
+                        .timeout(Duration.ofSeconds(20))
+                        .header("Accept", "application/json").header("User-Agent", CratesIo.USER_AGENT).build(),
+                        HttpResponse.BodyHandlers.ofString());
+            } catch (IOException e) {
+                String why = e.getMessage() == null || e.getMessage().isBlank() ? e.getClass().getSimpleName() : e.getMessage();
+                return Resolution.none("Packagist error: " + why);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return Resolution.none("Packagist error: interrupted");
+            }
+            if (response.statusCode() == 404) return Resolution.none("not found on Packagist");
+            if (response.statusCode() != 200) return Resolution.none("Packagist error: " + response.statusCode());
+            try {
+                newest = Json.at(Json.parse(response.body()), "packages", name, 0);   // versions are listed newest first
+            } catch (RuntimeException e) {
+                return Resolution.none("Packagist error: unreadable answer");
+            }
+            if (newest != null) break;
         }
         String source = Json.str(newest, "source", "url").strip();
         for (String url : new String[] {source, Json.str(newest, "support", "source"), Json.str(newest, "homepage")}) {
