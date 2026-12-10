@@ -104,7 +104,7 @@ public class Main {
                 }
             }
         }
-        NpmRegistry.Mapping npm = null;
+        Dependencies.Mapping npm = null;
         if (npmFile != null) {
             npm = loadNpm(npmFile);
             targets.addAll(npm.repos().keySet());
@@ -162,23 +162,24 @@ public class Main {
     }
 
     /** Reads and maps a package.json, printing what was found; exits 2 if the file can't be read. */
-    private static NpmRegistry.Mapping loadNpm(Path file) {
-        List<NpmRegistry.Dependency> deps;
+    private static Dependencies.Mapping loadNpm(Path file) {
+        Dependencies.Parsed parsed;
         try {
-            deps = NpmRegistry.read(file);
+            parsed = Dependencies.read(file);
         } catch (java.io.IOException | IllegalArgumentException e) {
             String why = e instanceof java.nio.file.NoSuchFileException ? "no such file" : e.getMessage();
             usageError("Could not read " + file + ": " + why);
             return null;
         }
-        if (deps.isEmpty()) {
+        List<Dependencies.Dependency> deps = parsed.deps();
+        if (deps.isEmpty() && parsed.unread().isEmpty()) {
             System.out.println("npm: no dependencies found in " + file + ".");
             System.out.println();
-            return new NpmRegistry.Mapping(Map.of(), List.of());
+            return new Dependencies.Mapping(Map.of(), List.of());
         }
         System.err.println("Looking up " + deps.size() + " npm packages...");
         try {
-            NpmRegistry.Mapping m = new NpmRegistry().map(deps);
+            Dependencies.Mapping m = Dependencies.lookUp(parsed);
             System.out.println(npmSummary(m));
             return m;
         } catch (InterruptedException e) {
@@ -188,7 +189,7 @@ public class Main {
     }
 
     /** "npm: 42 packages, 38 mapped to 35 repos, 4 not mapped:" and one line per unmapped package. */
-    static String npmSummary(NpmRegistry.Mapping m) {
+    static String npmSummary(Dependencies.Mapping m) {
         int total = m.packageCount();
         int mapped = total - m.unmapped().size();
         int repos = m.repos().size();
@@ -196,7 +197,7 @@ public class Main {
                 + mapped + " mapped to " + repos + (repos == 1 ? " repo" : " repos"));
         if (m.unmapped().isEmpty()) return sb.append(".\n").toString();
         sb.append(", ").append(m.unmapped().size()).append(" not mapped:\n");
-        for (NpmRegistry.Unmapped u : m.unmapped()) {
+        for (Dependencies.Unmapped u : m.unmapped()) {
             sb.append("  ").append(u.dependency().name()).append(u.dependency().dev() ? " (dev)" : "")
                     .append("  ").append(u.reason()).append('\n');
         }
@@ -204,7 +205,7 @@ public class Main {
     }
 
     /** "  (express)" after a repo that came from --npm, "" otherwise. */
-    private static String packages(NpmRegistry.Mapping npm, String repo) {
+    private static String packages(Dependencies.Mapping npm, String repo) {
         String label = npm == null ? "" : npm.label(repo);
         return label.isEmpty() ? "" : "  (" + label + ")";
     }
@@ -237,7 +238,7 @@ public class Main {
 
     /** One line per repo, then full details for the stale ones and the errors. */
     private static void print(Checker.Report report, int months, Map<String, History.Change> changes,
-                              NpmRegistry.Mapping npm) {
+                              Dependencies.Mapping npm) {
         List<Checker.Result> results = report.results();
         int width = results.stream().mapToInt(r -> r.repo().length()).max().orElse(10);
         for (Checker.Result r : results) {

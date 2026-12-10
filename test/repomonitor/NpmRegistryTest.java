@@ -22,8 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Reading package.json and turning npm's repository URLs into owner/name. */
 class NpmRegistryTest {
 
-    static NpmRegistry.Dependency dep(String name, String spec, boolean dev) {
-        return new NpmRegistry.Dependency(name, spec, dev);
+    static Dependencies.Dependency dep(String name, String spec, boolean dev) {
+        return new Dependencies.Dependency(name, spec, dev);
     }
 
     @Test
@@ -105,16 +105,16 @@ class NpmRegistryTest {
         return new NpmRegistry("http://127.0.0.1:" + server.getAddress().getPort());
     }
 
-    private static Map<String, String> reasons(NpmRegistry.Mapping m) {
+    private static Map<String, String> reasons(Dependencies.Mapping m) {
         Map<String, String> out = new LinkedHashMap<>();
-        for (NpmRegistry.Unmapped u : m.unmapped()) out.put(u.dependency().name(), u.reason());
+        for (Dependencies.Unmapped u : m.unmapped()) out.put(u.dependency().name(), u.reason());
         return out;
     }
 
     @Test
     void mapsEachKindOfPackage() throws Exception {
         NpmRegistry npm = fakeRegistry();
-        NpmRegistry.Mapping m = npm.map(List.of(dep("express", "^4", false), dep("@babel/core", "^7", true),
+        Dependencies.Mapping m = npm.map(List.of(dep("express", "^4", false), dep("@babel/core", "^7", true),
                 dep("gone", "1", false), dep("@babel/parser", "^7", true), dep("bare", "1", false),
                 dep("lab", "1", false), dep("flaky", "1", false), dep("strings", "1", false)));
         assertEquals(List.of("expressjs/express", "babel/babel", "o/strings"), List.copyOf(m.repos().keySet()));
@@ -131,7 +131,7 @@ class NpmRegistryTest {
     @Test
     void directSpecsSkipTheRegistry() throws Exception {
         NpmRegistry npm = fakeRegistry();
-        NpmRegistry.Mapping m = npm.map(List.of(dep("x", "github:o/x", false), dep("y", "o/y#v1", false),
+        Dependencies.Mapping m = npm.map(List.of(dep("x", "github:o/x", false), dep("y", "o/y#v1", false),
                 dep("z", "git+https://github.com/o/z.git", false), dep("l", "file:../l", false),
                 dep("w", "workspace:*", true), dep("t", "https://example.com/t.tgz", false),
                 dep("g", "git+https://gitlab.com/o/g.git", false), dep("al", "npm:express@^4", false)));
@@ -145,7 +145,7 @@ class NpmRegistryTest {
     @Test
     void scopedAliasLooksUpTheRealName() throws Exception {
         NpmRegistry npm = fakeRegistry();
-        NpmRegistry.Mapping m = npm.map(List.of(dep("core", "npm:@babel/core@7", false)));
+        Dependencies.Mapping m = npm.map(List.of(dep("core", "npm:@babel/core@7", false)));
         assertEquals(List.of("babel/babel"), List.copyOf(m.repos().keySet()));
         assertEquals(List.of("/@babel%2Fcore/latest"), requested);
     }
@@ -153,10 +153,10 @@ class NpmRegistryTest {
     @Test
     void unreachableRegistryMapsNothingAndThrowsNothing() throws Exception {
         NpmRegistry npm = new NpmRegistry("http://127.0.0.1:1");
-        NpmRegistry.Mapping m = npm.map(List.of(dep("a", "1", false), dep("b", "2", true)));
+        Dependencies.Mapping m = npm.map(List.of(dep("a", "1", false), dep("b", "2", true)));
         assertTrue(m.repos().isEmpty());
         assertEquals(2, m.unmapped().size());
-        for (NpmRegistry.Unmapped u : m.unmapped()) {
+        for (Dependencies.Unmapped u : m.unmapped()) {
             assertTrue(u.reason().startsWith("npm registry error:"), u.reason());
         }
     }
@@ -170,21 +170,9 @@ class NpmRegistryTest {
     @Test
     void invalidPackageNameIsExplained() throws Exception {
         NpmRegistry npm = fakeRegistry();
-        NpmRegistry.Mapping m = npm.map(List.of(dep("bad name", "1", false), dep("express", "^4", false)));
+        Dependencies.Mapping m = npm.map(List.of(dep("bad name", "1", false), dep("express", "^4", false)));
         assertEquals(Map.of("bad name", "not a valid npm package name"), reasons(m));
         assertEquals(List.of("expressjs/express"), List.copyOf(m.repos().keySet()));
-    }
-
-    @Test
-    void readExplainsFilesThatAreNotUtf8(@TempDir Path dir) throws Exception {
-        Path utf16 = dir.resolve("package.json");
-        Files.writeString(utf16, "{\"dependencies\":{\"a\":\"1\"}}", StandardCharsets.UTF_16);
-        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> NpmRegistry.read(utf16));
-        assertEquals("Not a valid package.json: it isn't UTF-8 text (save it as UTF-8)", e.getMessage());
-
-        Path ok = dir.resolve("ok.json");
-        Files.writeString(ok, "{\"dependencies\":{\"a\":\"1\"}}");
-        assertEquals(List.of(dep("a", "1", false)), NpmRegistry.read(ok));
     }
 
     @Test

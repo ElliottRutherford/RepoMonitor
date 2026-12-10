@@ -142,7 +142,7 @@ public class App extends Application {
     private static final String TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
 
     private final ObservableList<Row> rows = FXCollections.observableArrayList();
-    private NpmRegistry.Mapping npm;   // from the last Load package.json, null if none
+    private Dependencies.Mapping npm;   // from the last Load package.json, null if none
     private boolean npmLookupRunning;  // FX thread only
     private final History history = History.forUser();
     private List<History.Run> runs = new ArrayList<>();   // saved runs, newest first
@@ -805,14 +805,15 @@ public class App extends Application {
                 new FileChooser.ExtensionFilter("All files", "*.*"));
         File file = chooser.showOpenDialog(stage);
         if (file == null) return;
-        List<NpmRegistry.Dependency> deps;
+        Dependencies.Parsed parsed;
         try {
-            deps = NpmRegistry.read(file.toPath());
+            parsed = Dependencies.read(file.toPath());
         } catch (IOException | IllegalArgumentException ex) {
             error("Could not read " + file.getName(), ex.getMessage());
             return;
         }
-        if (deps.isEmpty()) {
+        List<Dependencies.Dependency> deps = parsed.deps();
+        if (deps.isEmpty() && parsed.unread().isEmpty()) {
             status.setText("No dependencies found in " + file.getName() + ".");
             return;
         }
@@ -820,7 +821,7 @@ public class App extends Application {
         npmLookupRunning = true;
         Thread lookup = new Thread(() -> {
             try {
-                NpmRegistry.Mapping m = new NpmRegistry().map(deps);
+                Dependencies.Mapping m = Dependencies.lookUp(parsed);
                 Platform.runLater(() -> {
                     npmLookupRunning = false;
                     showNpmMapping(m, repoInput);
@@ -837,7 +838,7 @@ public class App extends Application {
     }
 
     /** Adds the mapped repos to the list and says which packages could not be mapped. */
-    private void showNpmMapping(NpmRegistry.Mapping m, TextArea repoInput) {
+    private void showNpmMapping(Dependencies.Mapping m, TextArea repoInput) {
         npm = m;
         if (!m.repos().isEmpty()) {
             String existing = repoInput.getText().strip();
@@ -851,7 +852,7 @@ public class App extends Application {
         }
         status.setText(summary);
         StringBuilder sb = new StringBuilder();
-        for (NpmRegistry.Unmapped u : m.unmapped()) {
+        for (Dependencies.Unmapped u : m.unmapped()) {
             sb.append(u.dependency().name()).append(u.dependency().dev() ? " (dev)" : "")
                     .append("  —  ").append(u.reason()).append('\n');
         }
