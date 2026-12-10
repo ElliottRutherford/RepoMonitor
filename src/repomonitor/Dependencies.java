@@ -116,7 +116,12 @@ final class Dependencies {
         Path dir = buildFile.toAbsolutePath().getParent();
         for (int up = 0; up <= 3 && dir != null; up++, dir = dir.getParent()) {
             Path toml = dir.resolve("gradle").resolve("libs.versions.toml");
-            if (Files.isRegularFile(toml)) return JavaBuildFiles.catalog(Files.readString(toml, StandardCharsets.UTF_8));
+            if (!Files.isRegularFile(toml)) continue;
+            try {
+                return JavaBuildFiles.catalog(Files.readString(toml, StandardCharsets.UTF_8));
+            } catch (MalformedInputException e) {
+                throw new IllegalArgumentException("Not a valid libs.versions.toml: it isn't UTF-8 text (save it as UTF-8)");
+            }
         }
         return Map.of();
     }

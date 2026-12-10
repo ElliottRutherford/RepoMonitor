@@ -72,6 +72,16 @@ class DependenciesTest {
         assertEquals(List.of("g:foo"), names(Dependencies.read(build)));
     }
 
+    @Test
+    void catalogThatIsNotUtf8(@TempDir Path dir) throws Exception {
+        Files.createDirectories(dir.resolve("gradle"));
+        Files.writeString(dir.resolve("gradle/libs.versions.toml"), "[libraries]\na = \"g:a:1\"\n", StandardCharsets.UTF_16);
+        Files.writeString(dir.resolve("build.gradle"), "dependencies { implementation 'g:x:1' }");
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> Dependencies.read(dir.resolve("build.gradle")));
+        assertEquals("Not a valid libs.versions.toml: it isn't UTF-8 text (save it as UTF-8)", e.getMessage());
+    }
+
     static List<String> names(Dependencies.Parsed p) {
         return p.deps().stream().map(Dependencies.Dependency::name).toList();
     }

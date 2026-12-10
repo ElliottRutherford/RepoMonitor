@@ -127,7 +127,7 @@ final class JavaBuildFiles {
     private static void read(String statement, Map<String, String> catalog, List<Dependency> deps, List<Unmapped> unread) {
         Matcher config = CONFIG.matcher(statement);
         boolean found = config.find();
-        boolean dev = found && config.group(1).startsWith("test");
+        boolean dev = found && (config.group(1).startsWith("test") || config.group(1).startsWith("androidTest"));
         if (found && config.group(1).equals("classpath")) {
             unread.add(new Unmapped(new Dependency(statement, "", false), "build plugin, not checked"));
             return;
@@ -188,7 +188,8 @@ final class JavaBuildFiles {
                 String head = current.toString().strip();
                 if (head.contains("(") || head.contains("\"") || head.contains("'")) out.add(head.replaceAll("\\s+", " "));
                 current.setLength(0);
-            } else if ((ch == '\n' || ch == ';') && parens == 0) {
+            } else if (ch == ';' && parens == 0
+                    || ch == '\n' && parens == 0 && !current.toString().strip().endsWith(",")) {   // "group: 'a',\n name: 'b'"
                 if (!current.toString().isBlank()) out.add(current.toString().strip().replaceAll("\\s+", " "));
                 current.setLength(0);
             } else {
@@ -307,9 +308,15 @@ final class JavaBuildFiles {
         Element project = xml(xml, "pom.xml").getDocumentElement();
         List<Dependency> deps = new ArrayList<>();
         List<Unmapped> unread = new ArrayList<>();
+        String ownGroup = text(project, "groupId");
+        if (ownGroup.isEmpty()) ownGroup = text(children(project, "parent").stream().findFirst().orElse(null), "groupId");
         for (Element list : children(project, "dependencies")) {
             for (Element d : children(list, "dependency")) {
-                String name = text(d, "groupId") + ":" + text(d, "artifactId");
+                String group = text(d, "groupId");
+                if (!ownGroup.isEmpty() && (group.equals("${project.groupId}") || group.equals("${pom.groupId}"))) {
+                    group = ownGroup;
+                }
+                String name = group + ":" + text(d, "artifactId");
                 Dependency dep = new Dependency(name, text(d, "version"), text(d, "scope").equals("test"));
                 if (name.contains("${")) unread.add(new Unmapped(dep, VARIABLE));
                 else deps.add(dep);

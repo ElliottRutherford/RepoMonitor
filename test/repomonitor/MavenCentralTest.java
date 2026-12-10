@@ -120,6 +120,27 @@ class MavenCentralTest {
     }
 
     @Test
+    void followsRelocation() throws Exception {
+        MavenCentral c = central();
+        release("mysql", "mysql-connector-java", "8.0.33");
+        pom("mysql", "mysql-connector-java", "8.0.33", "<distributionManagement><relocation>"
+                + "<groupId>com.mysql</groupId><artifactId>mysql-connector-j</artifactId></relocation></distributionManagement>");
+        release("com.mysql", "mysql-connector-j", "9.1.0");
+        pom("com.mysql", "mysql-connector-j", "9.1.0", "<scm><url>https://github.com/mysql/mysql-connector-j</url></scm>");
+        assertEquals("mysql/mysql-connector-j", resolve(c, "mysql:mysql-connector-java").repo());
+    }
+
+    @Test
+    void relocationLoopEnds() throws Exception {
+        MavenCentral c = central();
+        release("o", "a", "1");
+        pom("o", "a", "1", "<distributionManagement><relocation><artifactId>b</artifactId></relocation></distributionManagement>");
+        release("o", "b", "1");
+        pom("o", "b", "1", "<distributionManagement><relocation><artifactId>a</artifactId></relocation></distributionManagement>");
+        assertEquals("no repository listed", resolve(c, "o:a").reason());
+    }
+
+    @Test
     void latestWhenNoRelease() throws Exception {
         MavenCentral c = central();
         files.put("/o/snap/maven-metadata.xml",

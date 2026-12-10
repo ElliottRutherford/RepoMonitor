@@ -74,6 +74,25 @@ class JavaBuildFilesTest {
     }
 
     @Test
+    void pomFillsInItsOwnGroupId() {
+        Dependencies.Parsed own = JavaBuildFiles.pom("""
+                <project><groupId>org.me</groupId><dependencies>
+                  <dependency><groupId>${project.groupId}</groupId><artifactId>core</artifactId></dependency>
+                  <dependency><groupId>${pom.groupId}</groupId><artifactId>util</artifactId></dependency>
+                  <dependency><groupId>${other.group}</groupId><artifactId>x</artifactId></dependency>
+                </dependencies></project>""");
+        assertEquals(List.of("org.me:core", "org.me:util"), names(own));
+        assertEquals(List.of("${other.group}:x"), own.unread().stream().map(u -> u.dependency().name()).toList());
+
+        Dependencies.Parsed inherited = JavaBuildFiles.pom("""
+                <project><parent><groupId>org.parent</groupId><artifactId>p</artifactId><version>1</version></parent>
+                  <dependencies>
+                    <dependency><groupId>${project.groupId}</groupId><artifactId>core</artifactId></dependency>
+                  </dependencies></project>""");
+        assertEquals(List.of("org.parent:core"), names(inherited));
+    }
+
+    @Test
     void pomRejectsExternalEntities() {
         String xxe = """
                 <?xml version="1.0"?>
@@ -187,6 +206,28 @@ class JavaBuildFilesTest {
                 }""", Map.of());
         assertEquals(List.of("io.ktor:ktor-client-core"), names(p));
         assertEquals(1, p.unread().size());
+    }
+
+    @Test
+    void gradleMapFormAcrossLines() {
+        Dependencies.Parsed p = JavaBuildFiles.gradle("""
+                dependencies {
+                    implementation group: 'org.a',
+                            name: 'x',
+                            version: '1'
+                }""", Map.of());
+        assertEquals(List.of("org.a:x"), names(p));
+        assertEquals(List.of(), unread(p));
+    }
+
+    @Test
+    void gradleAndroidTestIsDev() {
+        Dependencies.Parsed p = JavaBuildFiles.gradle("""
+                dependencies {
+                    androidTestImplementation("org.a:x:1")
+                    kapt("org.b:y:1")
+                }""", Map.of());
+        assertEquals(List.of("org.a:x(dev)", "org.b:y"), names(p));
     }
 
     @Test

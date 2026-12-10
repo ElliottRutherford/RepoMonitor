@@ -180,7 +180,7 @@ public class Main {
             System.out.println();
             return new Dependencies.Mapping(Map.of(), List.of());
         }
-        System.err.println("Looking up " + deps.size() + " " + eco + " " + Dependencies.noun(eco, deps.size()) + "...");
+        if (!deps.isEmpty()) System.err.println("Looking up " + deps.size() + " " + eco + " " + Dependencies.noun(eco, deps.size()) + "...");
         try {
             Dependencies.Mapping m = Dependencies.lookUp(parsed);
             System.out.println(depsSummary(eco, m));

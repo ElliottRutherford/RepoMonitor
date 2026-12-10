@@ -49,20 +49,37 @@ final class MavenCentral {
     Resolution resolve(Dependency d) {
         String[] ga = d.name().split(":");
         if (ga.length != 2 || ga[0].isBlank() || ga[1].isBlank()) return Resolution.none("not found on Maven Central");
+        return resolve(ga[0], ga[1], 0);
+    }
+
+    private static final int MAX_RELOCATIONS = 3;
+
+    private Resolution resolve(String startGroup, String startArtifact, int relocations) {
         try {
-            Element metadata = fetch(folder(ga[0], ga[1]) + "maven-metadata.xml", "not found on Maven Central");
+            Element metadata = fetch(folder(startGroup, startArtifact) + "maven-metadata.xml", "not found on Maven Central");
             Element versioning = JavaBuildFiles.children(metadata, "versioning").stream().findFirst().orElse(null);
             String version = JavaBuildFiles.text(versioning, "release");
             if (version.isEmpty()) version = JavaBuildFiles.text(versioning, "latest");
             if (version.isEmpty()) return Resolution.none("not found on Maven Central");
 
-            String group = ga[0];
-            String artifact = ga[1];
+            String group = startGroup;
+            String artifact = startArtifact;
             String firstHost = null;
             for (int level = 0; level <= MAX_PARENTS; level++) {
                 Element pom = fetch(folder(group, artifact) + version + "/" + artifact + "-" + version + ".pom",
                         level == 0 ? "not found on Maven Central" : null);
                 if (pom == null) break;   // a parent that isn't there: stop looking
+                if (level == 0 && relocations < MAX_RELOCATIONS) {   // moved, e.g. mysql:mysql-connector-java
+                    Element moved = JavaBuildFiles.children(JavaBuildFiles.children(pom, "distributionManagement")
+                            .stream().findFirst().orElse(null), "relocation").stream().findFirst().orElse(null);
+                    if (moved != null) {
+                        String g = JavaBuildFiles.text(moved, "groupId");
+                        String a = JavaBuildFiles.text(moved, "artifactId");
+                        g = g.isEmpty() ? group : g;
+                        a = a.isEmpty() ? artifact : a;
+                        if (!(g.equals(group) && a.equals(artifact))) return resolve(g, a, relocations + 1);
+                    }
+                }
                 Element scm = JavaBuildFiles.children(pom, "scm").stream().findFirst().orElse(null);
                 for (String url : List.of(JavaBuildFiles.text(scm, "url"), JavaBuildFiles.text(scm, "connection"),
                         JavaBuildFiles.text(scm, "developerConnection"), JavaBuildFiles.text(pom, "url"))) {
