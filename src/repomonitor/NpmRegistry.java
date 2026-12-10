@@ -5,6 +5,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.MalformedInputException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -105,7 +109,13 @@ final class NpmRegistry {
     }
 
     private String[] lookUp(String name) {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/" + name.replace("/", "%2F") + "/latest"))
+        URI uri;
+        try {
+            uri = URI.create(base + "/" + name.replace("/", "%2F") + "/latest");
+        } catch (IllegalArgumentException e) {   // spaces and other characters npm never allows in a name
+            return new String[] {null, "not a valid npm package name"};
+        }
+        HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(20))
                 .header("Accept", "application/json")
                 .build();
@@ -162,7 +172,17 @@ final class NpmRegistry {
         return new ArrayList<>(byName.values());
     }
 
-    private static final Pattern WITH_SCHEME = Pattern.compile("^[a-z][a-z0-9+.-]*://(?:[^/@]*@)?([^/:]+)(?::\\d+)?(.*)$");
+    /** parse() on a file, with a clear message for one saved in another encoding (e.g. Notepad's "Unicode"). */
+    static List<Dependency> read(Path file) throws IOException {
+        try {
+            return parse(Files.readString(file, StandardCharsets.UTF_8));
+        } catch (MalformedInputException e) {
+            throw new IllegalArgumentException("Not a valid package.json: it isn't UTF-8 text (save it as UTF-8)");
+        }
+    }
+
+    private static final Pattern WITH_SCHEME = Pattern.compile("^[a-z][a-z0-9+.-]*://(?:[^/@]*@)?([^/:]+)(?::\\d+)?(.*)$",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern SCP_LIKE = Pattern.compile("^[^/@:\\s]+@([^/:]+):(.*)$");
 
     /** {host, path} for URL and scp-style forms ("git@host:o/r"), or null. */

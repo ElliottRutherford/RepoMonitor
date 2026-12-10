@@ -143,6 +143,7 @@ public class App extends Application {
 
     private final ObservableList<Row> rows = FXCollections.observableArrayList();
     private NpmRegistry.Mapping npm;   // from the last Load package.json, null if none
+    private boolean npmLookupRunning;  // FX thread only
     private final History history = History.forUser();
     private List<History.Run> runs = new ArrayList<>();   // saved runs, newest first
     private final FilteredList<Row> filtered = new FilteredList<>(rows);
@@ -788,6 +789,15 @@ public class App extends Application {
 
     /** Reads a package.json, finds each dependency's GitHub repo (off the UI thread) and adds them to the list. */
     private void loadNpmPackages(TextArea repoInput) {
+        // Changing the package labels mid-check would mix two mappings in one table.
+        if (running != null) {
+            status.setText("A check is running. Wait for it to finish, or click Cancel, then load package.json.");
+            return;
+        }
+        if (npmLookupRunning) {
+            status.setText("Still looking up the last package.json…");
+            return;
+        }
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Load package.json");
         chooser.getExtensionFilters().addAll(
@@ -797,7 +807,7 @@ public class App extends Application {
         if (file == null) return;
         List<NpmRegistry.Dependency> deps;
         try {
-            deps = NpmRegistry.parse(Files.readString(file.toPath(), StandardCharsets.UTF_8));
+            deps = NpmRegistry.read(file.toPath());
         } catch (IOException | IllegalArgumentException ex) {
             error("Could not read " + file.getName(), ex.getMessage());
             return;
@@ -807,12 +817,19 @@ public class App extends Application {
             return;
         }
         status.setText("Looking up " + deps.size() + " npm packages…");
+        npmLookupRunning = true;
         Thread lookup = new Thread(() -> {
             try {
                 NpmRegistry.Mapping m = new NpmRegistry().map(deps);
-                Platform.runLater(() -> showNpmMapping(m, repoInput));
+                Platform.runLater(() -> {
+                    npmLookupRunning = false;
+                    showNpmMapping(m, repoInput);
+                });
             } catch (InterruptedException ex) {
-                Platform.runLater(() -> status.setText("npm lookup interrupted."));
+                Platform.runLater(() -> {
+                    npmLookupRunning = false;
+                    status.setText("npm lookup interrupted.");
+                });
             }
         }, "npm-lookup");
         lookup.setDaemon(true);

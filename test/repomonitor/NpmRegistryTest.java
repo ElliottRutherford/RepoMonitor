@@ -3,9 +3,12 @@ package repomonitor;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -156,6 +159,32 @@ class NpmRegistryTest {
         for (NpmRegistry.Unmapped u : m.unmapped()) {
             assertTrue(u.reason().startsWith("npm registry error:"), u.reason());
         }
+    }
+
+    @Test
+    void uppercaseSchemeIsStillGitHub() {
+        assertEquals("o/r", NpmRegistry.repoFromUrl("HTTPS://GitHub.com/o/r"));
+        assertEquals("gitlab.com", NpmRegistry.hostOf("HTTPS://GitLab.com/o/r"));
+    }
+
+    @Test
+    void invalidPackageNameIsExplained() throws Exception {
+        NpmRegistry npm = fakeRegistry();
+        NpmRegistry.Mapping m = npm.map(List.of(dep("bad name", "1", false), dep("express", "^4", false)));
+        assertEquals(Map.of("bad name", "not a valid npm package name"), reasons(m));
+        assertEquals(List.of("expressjs/express"), List.copyOf(m.repos().keySet()));
+    }
+
+    @Test
+    void readExplainsFilesThatAreNotUtf8(@TempDir Path dir) throws Exception {
+        Path utf16 = dir.resolve("package.json");
+        Files.writeString(utf16, "{\"dependencies\":{\"a\":\"1\"}}", StandardCharsets.UTF_16);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> NpmRegistry.read(utf16));
+        assertEquals("Not a valid package.json: it isn't UTF-8 text (save it as UTF-8)", e.getMessage());
+
+        Path ok = dir.resolve("ok.json");
+        Files.writeString(ok, "{\"dependencies\":{\"a\":\"1\"}}");
+        assertEquals(List.of(dep("a", "1", false)), NpmRegistry.read(ok));
     }
 
     @Test

@@ -165,7 +165,7 @@ public class Main {
     private static NpmRegistry.Mapping loadNpm(Path file) {
         List<NpmRegistry.Dependency> deps;
         try {
-            deps = NpmRegistry.parse(java.nio.file.Files.readString(file));
+            deps = NpmRegistry.read(file);
         } catch (java.io.IOException | IllegalArgumentException e) {
             String why = e instanceof java.nio.file.NoSuchFileException ? "no such file" : e.getMessage();
             usageError("Could not read " + file + ": " + why);
