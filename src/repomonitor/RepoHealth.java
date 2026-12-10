@@ -95,7 +95,7 @@ public record RepoHealth(
         return lastActivity().at().isBefore(cutoff());
     }
 
-    // ---------- counts inside the window, for the report ----------
+    // counts inside the window for the report
 
     public long humanCommitsInWindow() {
         return recentCommits.stream().filter(c -> !c.bot() && c.date().isAfter(cutoff())).count();
@@ -118,7 +118,7 @@ public record RepoHealth(
         return maintainerComments.stream().filter(c -> c.createdAt().isAfter(cutoff())).count();
     }
 
-    // ---------- report ----------
+    // report
 
     /** Plain-text summary of the data. Used for the GUI detail pane and as the model prompt. */
     public String toReport() {
