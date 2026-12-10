@@ -189,6 +189,7 @@ final class Dependencies {
         Function<Dependency, Resolution> resolve = switch (p.ecosystem()) {
             case "npm" -> new NpmRegistry()::resolve;
             case "pypi" -> new PyPI()::resolve;
+            case "go" -> new GoModules()::resolve;
             default -> new MavenCentral()::resolve;
         };
         return map(p.deps(), p.unread(), resolve, progress);

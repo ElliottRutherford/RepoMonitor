@@ -1,13 +1,56 @@
 package repomonitor;
 
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Reading go.mod and finding each module's GitHub repo. */
 class GoModulesTest {
+
+    private HttpServer server;
+    private final Map<String, String> pages = new HashMap<>();   // request path -> page, or "500"
+    private final List<String> requested = new CopyOnWriteArrayList<>();
+
+    @AfterEach
+    void stop() {
+        if (server != null) server.stop(0);
+    }
+
+    /** A GoModules whose "domains" are pages on a local server, keyed by "/<module path>". */
+    private GoModules go() throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            requested.add(path);
+            String body = pages.get(path);
+            int status = body == null ? 404 : body.equals("500") ? 500 : 200;
+            byte[] bytes = (status == 200 ? body : "").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+            if (bytes.length > 0) exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        return new GoModules("http://127.0.0.1:" + server.getAddress().getPort() + "/");
+    }
+
+    private static String imp(String prefix, String url) {
+        return "<meta name=\"go-import\" content=\"" + prefix + " git " + url + "\">";
+    }
+
+    private static Dependencies.Resolution resolve(GoModules g, String path) {
+        return g.resolve(new Dependencies.Dependency(path, "v1.0.0", false));
+    }
 
     private static List<String> names(Dependencies.Parsed p) {
         return p.deps().stream().map(Dependencies.Dependency::name).toList();
@@ -57,5 +100,94 @@ class GoModulesTest {
         assertEquals("v1.3.0", p.deps().get(1).spec());
         assertEquals(List.of("github.com/c/local: replaced by a local folder"),
                 p.unread().stream().map(u -> u.dependency().name() + ": " + u.reason()).toList());
+    }
+
+    @Test
+    void gitHubPathsNeedNoNetwork() throws Exception {
+        GoModules g = go();
+        assertEquals(Dependencies.Resolution.repo("spf13/cobra"), resolve(g, "github.com/spf13/cobra/v2"));
+        assertEquals(Dependencies.Resolution.repo("aws/aws-sdk-go-v2"), resolve(g, "github.com/aws/aws-sdk-go-v2/service/s3"));
+        assertEquals(List.of(), requested);
+    }
+
+    @Test
+    void goImportNamesGitHub() throws Exception {
+        GoModules g = go();
+        pages.put("/google.golang.org/grpc", "<html><head>" + imp("google.golang.org/grpc", "https://github.com/grpc/grpc-go")
+                + "</head></html>");
+        assertEquals(Dependencies.Resolution.repo("grpc/grpc-go"), resolve(g, "google.golang.org/grpc"));
+    }
+
+    @Test
+    void multiLineTagContentFirst() throws Exception {
+        GoModules g = go();
+        pages.put("/k8s.io/client-go", "<html><head>\n  <meta\n    content=\"k8s.io/client-go\n       git https://github.com/kubernetes/client-go\"\n"
+                + "    name=\"go-import\">\n</head></html>");
+        assertEquals(Dependencies.Resolution.repo("kubernetes/client-go"), resolve(g, "k8s.io/client-go"));
+    }
+
+    @Test
+    void goSourceWhenImportIsNotGitHub() throws Exception {
+        GoModules g = go();
+        pages.put("/gopkg.in/yaml.v3", imp("gopkg.in/yaml.v3", "https://gopkg.in/yaml.v3")
+                + "<meta name=\"go-source\" content=\"gopkg.in/yaml.v3 _ https://github.com/go-yaml/yaml/tree/v3.0.1{/dir} "
+                + "https://github.com/go-yaml/yaml/blob/v3.0.1{/dir}/{file}#L{line}\">");
+        assertEquals(Dependencies.Resolution.repo("go-yaml/yaml"), resolve(g, "gopkg.in/yaml.v3"));
+    }
+
+    @Test
+    void googlesourceMirror() throws Exception {
+        GoModules g = go();
+        pages.put("/golang.org/x/net", imp("golang.org/x/net", "https://go.googlesource.com/net"));
+        assertEquals(Dependencies.Resolution.repo("golang/net"), resolve(g, "golang.org/x/net"));
+    }
+
+    @Test
+    void longestPrefixWins() throws Exception {
+        GoModules g = go();
+        pages.put("/cloud.google.com/go/storage", imp("cloud.google.com/go", "https://github.com/googleapis/google-cloud-go")
+                + imp("cloud.google.com/go/storage", "https://github.com/x/storage"));
+        pages.put("/cloud.google.com/go/pubsub", imp("cloud.google.com/go", "https://github.com/googleapis/google-cloud-go"));
+        assertEquals(Dependencies.Resolution.repo("x/storage"), resolve(g, "cloud.google.com/go/storage"));
+        assertEquals(Dependencies.Resolution.repo("googleapis/google-cloud-go"), resolve(g, "cloud.google.com/go/pubsub"));
+    }
+
+    @Test
+    void samePrefixLookedUpOnce() throws Exception {
+        GoModules g = go();
+        pages.put("/go.opentelemetry.io/otel", imp("go.opentelemetry.io/otel", "https://github.com/open-telemetry/opentelemetry-go"));
+        assertEquals(Dependencies.Resolution.repo("open-telemetry/opentelemetry-go"), resolve(g, "go.opentelemetry.io/otel"));
+        assertEquals(Dependencies.Resolution.repo("open-telemetry/opentelemetry-go"), resolve(g, "go.opentelemetry.io/otel/sdk"));
+        assertEquals(List.of("/go.opentelemetry.io/otel"), requested);
+    }
+
+    @Test
+    void notGitHubAndNoTag() throws Exception {
+        GoModules g = go();
+        pages.put("/example.org/lib", imp("example.org/lib", "https://gitlab.com/a/b"));
+        pages.put("/example.com/none", "<html><head><title>hi</title></head></html>");
+        assertEquals(Dependencies.Resolution.none("repository not on GitHub: gitlab.com"), resolve(g, "example.org/lib"));
+        assertEquals(Dependencies.Resolution.none("no go-import tag at example.com"), resolve(g, "example.com/none"));
+    }
+
+    @Test
+    void errorsAreLookupErrors() throws Exception {
+        GoModules g = go();
+        pages.put("/example.com/broken", "500");
+        Dependencies.Resolution broken = resolve(g, "example.com/broken");
+        Dependencies.Resolution unreachable = resolve(new GoModules("http://127.0.0.1:1/"), "example.com/x");
+        for (Dependencies.Resolution r : List.of(broken, unreachable)) {
+            assertTrue(r.reason().startsWith("Go lookup error: "), r.reason());
+            assertTrue(Dependencies.lookupFailed(new Dependencies.Unmapped(
+                    new Dependencies.Dependency("x", "", false), r.reason())));
+        }
+    }
+
+    @Test
+    void answerIsCapped() throws Exception {
+        GoModules g = go();
+        pages.put("/example.com/huge", "x".repeat(3_000_000) + imp("example.com/huge", "https://github.com/a/huge"));
+        assertTimeout(java.time.Duration.ofSeconds(10), () ->
+                assertEquals(Dependencies.Resolution.none("no go-import tag at example.com"), resolve(g, "example.com/huge")));
     }
 }
