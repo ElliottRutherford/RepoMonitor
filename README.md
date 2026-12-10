@@ -46,24 +46,34 @@ a row for **Open active fork**); all of them are listed in the report, which Cla
 command line prints them under each stale repo. Forks are only looked up for stale repos, at 1 to 6 extra
 GitHub API calls each. Untick **Suggest active forks of stale repos**, or pass `--no-fork-search`, to skip it.
 
-## Check a project's npm dependencies
-Point it at a `package.json` and it checks the GitHub repo behind each direct dependency, so you see which
-of your dependencies nobody maintains anymore.
+## Check a project's dependencies
+Point it at a build file and it checks the GitHub repo behind each direct dependency, so you see which
+of your dependencies nobody maintains anymore. It reads `package.json` (npm), `pom.xml` (Maven),
+`build.gradle` / `build.gradle.kts` (Gradle) and `libs.versions.toml` (a Gradle version catalog).
 
-- **Desktop app:** **Load package.json…** next to "Load from file…". The repos are added to the list, a
-  **Package** column shows which package each repo came from, and a dialog lists any package it couldn't map.
-- **Command line:** `--npm path/to/package.json`, alone or with other targets. It prints a summary such as
-  `npm: 42 packages, 38 mapped to 35 repos, 4 not mapped:` before the check, and the package names after each repo.
+- **Desktop app:** **Load dependencies…** next to "Load from file…". The repos are added to the list, a
+  **Dependency** column shows which dependency each repo came from, and a dialog lists any it couldn't map.
+- **Command line:** `--deps path/to/pom.xml` (or any of the files above), alone or with other targets.
+  `--npm` still works as another name for it. It prints a summary such as
+  `maven: 42 dependencies, 38 mapped to 35 repos, 4 not mapped:` before the check, and the dependency names
+  after each repo.
 
 How it works:
-- Only direct `dependencies` and `devDependencies` are read, not `package-lock.json`.
-- Each package is looked up at `registry.npmjs.org/<name>/latest`, and its `repository` field gives the
-  GitHub repo. Dependencies that already point at GitHub (`github:owner/repo`, `owner/repo#tag`, a github.com
-  git URL) need no lookup. Packages from one monorepo (such as `@babel/*`) are checked once.
-- Only package names go to npm; your GitHub token never does.
-- Packages that can't be checked are listed with the reason: `not found on npm`, `no repository listed`,
-  `repository not on GitHub: <host>`, `local or non-registry dependency` (`file:`, `workspace:`, tarballs,
-  other git hosts) or `npm registry error: …`.
+- Build files are read as text. Nothing in your project is run: no Gradle, no Maven, no npm scripts.
+- Only direct dependencies are read, not lock files or what they pull in. Test-only dependencies
+  (`devDependencies`, `<scope>test</scope>`, `testImplementation`) are marked `(dev)`.
+- **npm:** each package is looked up at `registry.npmjs.org/<name>/latest`, and its `repository` field gives
+  the GitHub repo. Dependencies that already point at GitHub (`github:owner/repo`, `owner/repo#tag`, a
+  github.com git URL) need no lookup.
+- **Maven and Gradle:** each `group:artifact` is looked up on Maven Central (`repo1.maven.org`): the newest
+  release's POM, its `<scm>` and `<url>`, then its parent POMs (up to 5). For Gradle, `libs.` references are
+  resolved through `gradle/libs.versions.toml` in the build file's folder or up to 3 folders above.
+- Dependencies from one repo (such as `@babel/*` or the Jackson modules) are checked once.
+- Only dependency names go to npm or Maven Central; your GitHub token never does.
+- Dependencies that can't be checked are listed with the reason, for example `not found on npm`,
+  `not found on Maven Central`, `no repository listed`, `repository not on GitHub: <host>`,
+  `local or non-registry dependency`, `name set by a variable` or
+  `not a Maven dependency this tool can read` (such as `project(":core")` or `files(...)`).
 
 ## Claude's assessment (optional)
 For each **stale** repo, Claude Opus 5.5 (`claude-opus-5-5`) reads the facts the app collected and

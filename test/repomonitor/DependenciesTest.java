@@ -48,6 +48,35 @@ class DependenciesTest {
     }
 
     @Test
+    void dispatchesByFileName(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("package.json"), "{\"dependencies\":{\"a\":\"1\"}}");
+        Files.writeString(dir.resolve("POM.xml"), "<project><dependencies><dependency><groupId>g</groupId>"
+                + "<artifactId>p</artifactId></dependency></dependencies></project>");
+        Files.writeString(dir.resolve("build.gradle"), "dependencies { implementation 'g:groovy:1' }");
+        Files.writeString(dir.resolve("libs.versions.toml"), "[libraries]\nt = \"g:toml:1\"\n");
+        assertEquals(new Dependencies.Parsed("npm", List.of(dep("a", "1", false)), List.of()),
+                Dependencies.read(dir.resolve("package.json")));
+        assertEquals(List.of("g:p"), names(Dependencies.read(dir.resolve("POM.xml"))));
+        assertEquals(List.of("g:groovy"), names(Dependencies.read(dir.resolve("build.gradle"))));
+        assertEquals(List.of("g:toml"), names(Dependencies.read(dir.resolve("libs.versions.toml"))));
+        assertEquals("maven", Dependencies.read(dir.resolve("build.gradle")).ecosystem());
+    }
+
+    @Test
+    void gradleFindsTheCatalogInAParentFolder(@TempDir Path dir) throws Exception {
+        Files.createDirectories(dir.resolve("gradle"));
+        Files.writeString(dir.resolve("gradle/libs.versions.toml"), "[libraries]\nfoo-bar = { module = \"g:foo\" }\n");
+        Path build = dir.resolve("app/build.gradle.kts");
+        Files.createDirectories(build.getParent());
+        Files.writeString(build, "dependencies {\n implementation(libs.foo.bar)\n}");
+        assertEquals(List.of("g:foo"), names(Dependencies.read(build)));
+    }
+
+    static List<String> names(Dependencies.Parsed p) {
+        return p.deps().stream().map(Dependencies.Dependency::name).toList();
+    }
+
+    @Test
     void readExplainsFilesThatAreNotUtf8(@TempDir Path dir) throws Exception {
         Path utf16 = dir.resolve("package.json");
         Files.writeString(utf16, "{\"dependencies\":{\"a\":\"1\"}}", StandardCharsets.UTF_16);

@@ -87,7 +87,7 @@ public class App extends Application {
         final SimpleStringProperty verdict = new SimpleStringProperty("");
         final SimpleStringProperty change = new SimpleStringProperty("");
         final SimpleStringProperty fork = new SimpleStringProperty("");       // best active fork, "" if none
-        final SimpleStringProperty pkg = new SimpleStringProperty("");        // npm packages from Load package.json, "" if none
+        final SimpleStringProperty pkg = new SimpleStringProperty("");        // dependencies from Load dependencies, "" if none
         String forkNote = "";
         final SimpleStringProperty detail = new SimpleStringProperty("");
 
@@ -142,7 +142,8 @@ public class App extends Application {
     private static final String TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
 
     private final ObservableList<Row> rows = FXCollections.observableArrayList();
-    private Dependencies.Mapping npm;   // from the last Load package.json, null if none
+    private Dependencies.Mapping npm;   // from the last Load dependencies, null if none
+    private String npmEcosystem = "";   // "npm" or "maven", for that mapping
     private boolean npmLookupRunning;  // FX thread only
     private final History history = History.forUser();
     private List<History.Run> runs = new ArrayList<>();   // saved runs, newest first
@@ -203,9 +204,10 @@ public class App extends Application {
         loadFile.setOnAction(e -> loadReposFromFile(repoInput));
         loadFile.setTooltip(tip("Add the repositories listed in a text file (one per line; lines starting "
                 + "with # are ignored), such as repos.txt from this project."));
-        Hyperlink loadNpm = smallLink("Load package.json…");
+        Hyperlink loadNpm = smallLink("Load dependencies…");
         loadNpm.setOnAction(e -> loadNpmPackages(repoInput));
-        loadNpm.setTooltip(tip("Check the GitHub repos behind a package.json's dependencies."));
+        loadNpm.setTooltip(tip("Check the GitHub repos behind a project's dependencies: package.json, pom.xml, "
+                + "build.gradle(.kts) or libs.versions.toml."));
         HBox repoHeader = new HBox(6, stepHeader("1", "REPOSITORIES TO CHECK", false), spacer(), loadNpm, loadFile);
         repoHeader.setAlignment(Pos.BOTTOM_LEFT);
         Label repoHint = hint("One per line. Use owner/* to check every repository of a user or organization.");
@@ -350,7 +352,7 @@ public class App extends Application {
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
 
         TableColumn<Row, String> repoCol = col("Repository", 190, r -> r.repo);
-        TableColumn<Row, String> pkgCol = col("Package", 150, r -> r.pkg);
+        TableColumn<Row, String> pkgCol = col("Dependency", 150, r -> r.pkg);
         TableColumn<Row, String> statusCol = col("Status", 80, r -> r.status);
         statusCol.setCellFactory(c -> badgeCell());
         TableColumn<Row, String> lastCol = col("Last upkeep", 95, r -> r.lastActivity);
@@ -383,7 +385,7 @@ public class App extends Application {
         table.getColumns().add(sourceCol);
         table.getColumns().add(verdictCol);
         table.getColumns().add(forkCol);
-        explain(pkgCol, "npm packages that depend on this repo (from Load package.json…).");
+        explain(pkgCol, "The project's dependencies that come from this repo (from Load dependencies…).");
         explain(repoCol, "The repository, as owner/name. Double-click a row to open it on GitHub.");
         explain(statusCol, "Active: a person did upkeep within your window. Stale: nobody did. "
                 + "Archived: made read-only by its owner. Error: could not be checked (click the row for why).");
@@ -617,7 +619,7 @@ public class App extends Application {
         detailTitle.setText(row.repo.get());
         styleBadge(detailStatus, row.status.get());
         styleBadge(detailVerdict, row.verdict.get());
-        detailSource.setText((row.pkg.get().isEmpty() ? "" : "npm: " + row.pkg.get() + ".  ")
+        detailSource.setText((row.pkg.get().isEmpty() ? "" : npmEcosystem + ": " + row.pkg.get() + ".  ")
                 + (row.failed ? "The check failed for this repository."
                 : "Last upkeep " + row.lastActivity.get() + " (" + row.days.get() + " days ago, "
                   + row.source.get() + ")"
@@ -787,21 +789,22 @@ public class App extends Application {
         }
     }
 
-    /** Reads a package.json, finds each dependency's GitHub repo (off the UI thread) and adds them to the list. */
+    /** Reads a build file, finds each dependency's GitHub repo (off the UI thread) and adds them to the list. */
     private void loadNpmPackages(TextArea repoInput) {
         // Changing the package labels mid-check would mix two mappings in one table.
         if (running != null) {
-            status.setText("A check is running. Wait for it to finish, or click Cancel, then load package.json.");
+            status.setText("A check is running. Wait for it to finish, or click Cancel, then load the dependencies.");
             return;
         }
         if (npmLookupRunning) {
-            status.setText("Still looking up the last package.json…");
+            status.setText("Still looking up the last dependency file…");
             return;
         }
         FileChooser chooser = new FileChooser();
-        chooser.setTitle("Load package.json");
+        chooser.setTitle("Load dependencies");
         chooser.getExtensionFilters().addAll(
-                new FileChooser.ExtensionFilter("package.json", "package.json", "*.json"),
+                new FileChooser.ExtensionFilter("Build files", "package.json", "pom.xml", "build.gradle",
+                        "build.gradle.kts", "libs.versions.toml"),
                 new FileChooser.ExtensionFilter("All files", "*.*"));
         File file = chooser.showOpenDialog(stage);
         if (file == null) return;
@@ -817,19 +820,20 @@ public class App extends Application {
             status.setText("No dependencies found in " + file.getName() + ".");
             return;
         }
-        status.setText("Looking up " + deps.size() + " npm packages…");
+        String eco = parsed.ecosystem();
+        status.setText("Looking up " + deps.size() + " " + eco + " " + Dependencies.noun(eco, deps.size()) + "…");
         npmLookupRunning = true;
         Thread lookup = new Thread(() -> {
             try {
                 Dependencies.Mapping m = Dependencies.lookUp(parsed);
                 Platform.runLater(() -> {
                     npmLookupRunning = false;
-                    showNpmMapping(m, repoInput);
+                    showNpmMapping(m, eco, repoInput);
                 });
             } catch (InterruptedException ex) {
                 Platform.runLater(() -> {
                     npmLookupRunning = false;
-                    status.setText("npm lookup interrupted.");
+                    status.setText("Dependency lookup interrupted.");
                 });
             }
         }, "npm-lookup");
@@ -838,16 +842,19 @@ public class App extends Application {
     }
 
     /** Adds the mapped repos to the list and says which packages could not be mapped. */
-    private void showNpmMapping(Dependencies.Mapping m, TextArea repoInput) {
+    private void showNpmMapping(Dependencies.Mapping m, String eco, TextArea repoInput) {
         npm = m;
+        npmEcosystem = eco;
         if (!m.repos().isEmpty()) {
             String existing = repoInput.getText().strip();
             repoInput.setText((existing.isEmpty() ? "" : existing + "\n") + String.join("\n", m.repos().keySet()));
         }
         int mapped = m.packageCount() - m.unmapped().size();
-        String summary = mapped + " of " + m.packageCount() + " packages map to " + m.repos().size() + " GitHub repos.";
+        String summary = mapped + " of " + m.packageCount() + " " + Dependencies.noun(eco, m.packageCount()) + " map to "
+                + m.repos().size() + " GitHub repos.";
         if (m.unmapped().isEmpty()) {
-            status.setText(m.packageCount() + " packages map to " + m.repos().size() + " GitHub repos.");
+            status.setText(m.packageCount() + " " + Dependencies.noun(eco, m.packageCount()) + " map to "
+                    + m.repos().size() + " GitHub repos.");
             return;
         }
         status.setText(summary);
@@ -858,7 +865,7 @@ public class App extends Application {
         }
         Alert alert = new Alert(Alert.AlertType.INFORMATION, sb.toString().strip());
         alert.initOwner(stage);
-        alert.setTitle("npm packages");
+        alert.setTitle(eco + " " + Dependencies.noun(eco, 2));
         alert.setHeaderText(summary.substring(0, summary.length() - 1) + ". Not mapped:");
         alert.getDialogPane().getStylesheets().add(Theme.stylesheet());
         alert.showAndWait();
@@ -871,7 +878,7 @@ public class App extends Application {
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("CSV", "*.csv"));
         File file = chooser.showSaveDialog(stage);
         if (file == null) return;
-        StringBuilder sb = new StringBuilder("repository,package,status,change,last_upkeep,days_ago,from,ai_verdict,active_fork\r\n");
+        StringBuilder sb = new StringBuilder("repository,dependency,status,change,last_upkeep,days_ago,from,ai_verdict,active_fork\r\n");
         for (Row r : table.getItems()) {   // what is shown, in the shown order
             sb.append(String.join(",", csv(r.repo.get()), csv(r.pkg.get()), csv(r.status.get()), csv(r.change.get()),
                     csv(r.lastActivity.get()),

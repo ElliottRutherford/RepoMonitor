@@ -34,7 +34,9 @@ public class Main {
               --no-fork-search    don't look for active forks of stale repos
               --include-forks     with owner/*, also check forks
               --include-archived  with owner/*, also check archived repos
-              --npm FILE          also check the GitHub repos behind a package.json's dependencies
+              --deps FILE         also check the GitHub repos behind a build file's dependencies
+                                  (package.json, pom.xml, build.gradle(.kts), libs.versions.toml)
+              --npm FILE          same as --deps
               --max N             check at most N repos per run (default %d)
               --history DIR       save this run in DIR and report what changed since earlier runs
                                   (keeps the last %d runs)
@@ -58,7 +60,7 @@ public class Main {
         boolean archived = false;
         Path historyDir = null;
         boolean failOnChanges = false;
-        Path npmFile = null;
+        Path depsFile = null;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--help", "-h" -> {
@@ -85,10 +87,10 @@ public class Main {
                     }
                     failOnChanges = mode.equals("changes");
                 }
-                case "--npm" -> {
-                    if (i + 1 >= args.length) usageError("--npm needs a package.json file.");
-                    if (npmFile != null) usageError("Give --npm only once.");
-                    npmFile = Path.of(args[++i]);
+                case "--deps", "--npm" -> {
+                    if (i + 1 >= args.length) usageError(args[i] + " needs a build file, such as package.json or pom.xml.");
+                    if (depsFile != null) usageError("Give only one dependency file.");
+                    depsFile = Path.of(args[++i]);
                 }
                 case "--no-ai" -> useAi = false;
                 case "--no-fork-search" -> findForks = false;
@@ -104,13 +106,10 @@ public class Main {
                 }
             }
         }
-        Dependencies.Mapping npm = null;
-        if (npmFile != null) {
-            npm = loadNpm(npmFile);
+        Dependencies.Mapping npm = null;   // the dependency file's mapping, for labels
+        if (depsFile != null) {
+            npm = loadDeps(depsFile, !targets.isEmpty());
             targets.addAll(npm.repos().keySet());
-            if (targets.isEmpty() && npm.packageCount() > 0) {
-                usageError("None of the npm packages could be mapped to a GitHub repo.");
-            }
         }
         if (targets.isEmpty()) usageError("Give at least one repo (owner/name) or owner/*.");
         if (failOnChanges && historyDir == null) usageError("--fail-on changes needs --history DIR.");
@@ -161,8 +160,11 @@ public class Main {
         System.exit(problem ? 1 : 0);
     }
 
-    /** Reads and maps a package.json, printing what was found; exits 2 if the file can't be read. */
-    private static Dependencies.Mapping loadNpm(Path file) {
+    /**
+     * Reads and maps a build file, printing what was found. Exits 2 if the file can't be read, or if nothing
+     * could be mapped and no other targets were given.
+     */
+    private static Dependencies.Mapping loadDeps(Path file, boolean otherTargets) {
         Dependencies.Parsed parsed;
         try {
             parsed = Dependencies.read(file);
@@ -172,15 +174,19 @@ public class Main {
             return null;
         }
         List<Dependencies.Dependency> deps = parsed.deps();
+        String eco = parsed.ecosystem();
         if (deps.isEmpty() && parsed.unread().isEmpty()) {
-            System.out.println("npm: no dependencies found in " + file + ".");
+            System.out.println(eco + ": no dependencies found in " + file + ".");
             System.out.println();
             return new Dependencies.Mapping(Map.of(), List.of());
         }
-        System.err.println("Looking up " + deps.size() + " npm packages...");
+        System.err.println("Looking up " + deps.size() + " " + eco + " " + Dependencies.noun(eco, deps.size()) + "...");
         try {
             Dependencies.Mapping m = Dependencies.lookUp(parsed);
-            System.out.println(npmSummary(m));
+            System.out.println(depsSummary(eco, m));
+            if (m.repos().isEmpty() && m.packageCount() > 0 && !otherTargets) {
+                usageError("None of the " + eco + " " + Dependencies.noun(eco, 2) + " could be mapped to a GitHub repo.");
+            }
             return m;
         } catch (InterruptedException e) {
             System.exit(130);
@@ -188,12 +194,12 @@ public class Main {
         }
     }
 
-    /** "npm: 42 packages, 38 mapped to 35 repos, 4 not mapped:" and one line per unmapped package. */
-    static String npmSummary(Dependencies.Mapping m) {
+    /** "npm: 42 packages, 38 mapped to 35 repos, 4 not mapped:" and one line per unmapped dependency. */
+    static String depsSummary(String ecosystem, Dependencies.Mapping m) {
         int total = m.packageCount();
         int mapped = total - m.unmapped().size();
         int repos = m.repos().size();
-        StringBuilder sb = new StringBuilder("npm: " + total + (total == 1 ? " package, " : " packages, ")
+        StringBuilder sb = new StringBuilder(ecosystem + ": " + total + " " + Dependencies.noun(ecosystem, total) + ", "
                 + mapped + " mapped to " + repos + (repos == 1 ? " repo" : " repos"));
         if (m.unmapped().isEmpty()) return sb.append(".\n").toString();
         sb.append(", ").append(m.unmapped().size()).append(" not mapped:\n");
@@ -204,7 +210,7 @@ public class Main {
         return sb.toString();
     }
 
-    /** "  (express)" after a repo that came from --npm, "" otherwise. */
+    /** "  (express)" after a repo that came from --deps, "" otherwise. */
     private static String packages(Dependencies.Mapping npm, String repo) {
         String label = npm == null ? "" : npm.label(repo);
         return label.isEmpty() ? "" : "  (" + label + ")";

@@ -52,6 +52,12 @@ final class Dependencies {
     /** What a build file lists. ecosystem: "npm" or "maven". unread: entries that could not be read at all. */
     record Parsed(String ecosystem, List<Dependency> deps, List<Unmapped> unread) {}
 
+    /** "packages" for npm, "dependencies" for Maven (singular when count is 1). */
+    static String noun(String ecosystem, int count) {
+        if (ecosystem.equals("npm")) return count == 1 ? "package" : "packages";
+        return count == 1 ? "dependency" : "dependencies";
+    }
+
     private static final int PARALLEL = 8;
 
     /**
@@ -86,7 +92,7 @@ final class Dependencies {
     /** Reads a supported build file, chosen by its name. Throws IllegalArgumentException for anything else. */
     static Parsed read(Path file) throws IOException {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-        if (!List.of("package.json").contains(name)) {
+        if (!List.of("package.json", "pom.xml", "build.gradle", "build.gradle.kts", "libs.versions.toml").contains(name)) {
             throw new IllegalArgumentException(
                     "Not a supported build file (use package.json, pom.xml, build.gradle(.kts) or libs.versions.toml)");
         }
@@ -98,12 +104,27 @@ final class Dependencies {
         }
         return switch (name) {
             case "package.json" -> new Parsed("npm", NpmRegistry.parse(text), List.of());
+            case "pom.xml" -> JavaBuildFiles.pom(text);
+            case "libs.versions.toml" -> JavaBuildFiles.catalogFile(text);
+            case "build.gradle", "build.gradle.kts" -> JavaBuildFiles.gradle(text, catalogNear(file));
             default -> throw new IllegalStateException("unreachable: " + name);
         };
     }
 
-    /** Finds the GitHub repository of everything read. */
+    /** The version catalog (gradle/libs.versions.toml) in the build file's folder or up to 3 folders above. */
+    private static Map<String, String> catalogNear(Path buildFile) throws IOException {
+        Path dir = buildFile.toAbsolutePath().getParent();
+        for (int up = 0; up <= 3 && dir != null; up++, dir = dir.getParent()) {
+            Path toml = dir.resolve("gradle").resolve("libs.versions.toml");
+            if (Files.isRegularFile(toml)) return JavaBuildFiles.catalog(Files.readString(toml, StandardCharsets.UTF_8));
+        }
+        return Map.of();
+    }
+
+    /** Finds the GitHub repository of everything read: npm on the npm registry, the rest on Maven Central. */
     static Mapping lookUp(Parsed p) throws InterruptedException {
-        return map(p.deps(), p.unread(), new NpmRegistry()::resolve);
+        Function<Dependency, Resolution> resolve = p.ecosystem().equals("npm")
+                ? new NpmRegistry()::resolve : new MavenCentral()::resolve;
+        return map(p.deps(), p.unread(), resolve);
     }
 }
