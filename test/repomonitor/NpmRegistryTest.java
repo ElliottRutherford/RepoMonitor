@@ -61,6 +61,10 @@ class NpmRegistryTest {
             assertEquals("o/r", NpmRegistry.repoFromUrl(url), url);
         }
         assertEquals("Owner/Repo", NpmRegistry.repoFromUrl("https://github.com/Owner/Repo.git"));
+        for (String url : List.of("git+ssh://git@github.com:o/r.git#v1.0.27", "github.com/o/r",
+                "www.github.com/o/r.git", "https://github.com/o/r?tab=readme-ov-file")) {
+            assertEquals("o/r", NpmRegistry.repoFromUrl(url), "review fix: " + url);
+        }
         for (String url : List.of("https://gitlab.com/o/r", "", "not a url", "https://github.com/o", "gitlab:o/r")) {
             assertNull(NpmRegistry.repoFromUrl(url), url);
         }

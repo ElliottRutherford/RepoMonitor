@@ -169,8 +169,7 @@ final class NpmRegistry {
     private static String[] split(String repository) {
         String s = repository.strip();
         if (s.startsWith("git+")) s = s.substring(4);
-        int hash = s.indexOf('#');
-        if (hash >= 0) s = s.substring(0, hash);
+        s = s.replaceFirst("[#?].*$", "");   // drop #ref / #readme and ?query
         Matcher m = WITH_SCHEME.matcher(s);
         if (!m.matches()) m = SCP_LIKE.matcher(s);
         if (!m.matches()) return null;
@@ -196,14 +195,13 @@ final class NpmRegistry {
             path = s.substring("github:".length());
         } else if (!s.contains(":")) {
             host = "github.com";   // npm's "owner/repo" shorthand means GitHub
-            path = s;
+            path = s.replaceFirst("(?i)^(www\\.)?github\\.com/", "");   // also "github.com/o/r" without a scheme
         } else {
             return null;
         }
         if (!host.equals("github.com")) return null;
-        int hash = path.indexOf('#');
-        if (hash >= 0) path = path.substring(0, hash);
-        String[] segments = path.replaceFirst("^/+", "").split("/");
+        // ":" starts the path in "git+ssh://git@github.com:o/r", a form npm accepts
+        String[] segments = path.replaceFirst("[#?].*$", "").replaceFirst("^[:/]+", "").split("/");
         if (segments.length < 2 || segments[0].isEmpty() || segments[1].isEmpty()) return null;
         String name = segments[1].endsWith(".git") ? segments[1].substring(0, segments[1].length() - 4) : segments[1];
         try {
