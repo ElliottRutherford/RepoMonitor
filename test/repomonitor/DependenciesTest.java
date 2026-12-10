@@ -24,7 +24,7 @@ class DependenciesTest {
         Files.writeString(f, "x");
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Dependencies.read(f));
         assertEquals("Not a supported build file (use package.json, requirements.txt, pyproject.toml, Pipfile, pom.xml, "
-                + "build.gradle(.kts), libs.versions.toml or go.mod)", e.getMessage());
+                + "build.gradle(.kts), libs.versions.toml, go.mod or Cargo.toml)", e.getMessage());
     }
 
     @Test
@@ -63,6 +63,15 @@ class DependenciesTest {
         Dependencies.Parsed mavenBase = new Dependencies.Parsed("maven", List.of(dep("Org.A:X", "", false)), List.of());
         Dependencies.Parsed mavenNow = new Dependencies.Parsed("maven", List.of(dep("org.a:x", "", false)), List.of());
         assertEquals(java.util.Set.of(), Dependencies.newNames(mavenNow, mavenBase));
+    }
+
+    @Test
+    void dispatchesCargo(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("Cargo.toml"), "[dependencies]\nserde = \"1\"\n");
+        Dependencies.Parsed p = Dependencies.read(dir.resolve("Cargo.toml"));
+        assertEquals(new Dependencies.Parsed("cargo", List.of(dep("serde", "1", false)), List.of()), p);
+        assertEquals("crate", Dependencies.noun("cargo", 1));
+        assertEquals("crates", Dependencies.noun("cargo", 2));
     }
 
     @Test

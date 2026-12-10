@@ -72,7 +72,7 @@ final class PythonFiles {
 
     private static final java.util.Set<String> DEV_GROUPS =
             java.util.Set.of("dev", "test", "tests", "testing", "lint", "docs", "doc", "typing");
-    private static final Pattern ENTRY = Pattern.compile("^(\"[^\"]+\"|'[^']+'|[\\w.-]+)\\s*=\\s*(.*)$");
+    static final Pattern ENTRY = Pattern.compile("^(\"[^\"]+\"|'[^']+'|[\\w.-]+)\\s*=\\s*(.*)$");
     private static final Pattern TOML_STRING = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"|'([^']*)'");
     private static final Pattern POETRY_GROUP = Pattern.compile("^tool\\.poetry\\.group\\.([^.]+)\\.dependencies$");
 
@@ -147,7 +147,7 @@ final class PythonFiles {
     }
 
     /** The string values in a TOML value, in order. */
-    private static List<String> strings(String value) {
+    static List<String> strings(String value) {
         List<String> out = new ArrayList<>();
         Matcher m = TOML_STRING.matcher(value);
         while (m.find()) out.add(m.group(1) != null ? m.group(1).replace("\\\"", "\"") : m.group(2));
@@ -155,12 +155,12 @@ final class PythonFiles {
     }
 
     /** key's string value in an inline table such as { git = "…", tag = "v1" }, or "". */
-    private static String inline(String table, String key) {
+    static String inline(String table, String key) {
         Matcher m = Pattern.compile("(?:^|[{,\\s])" + key + "\\s*=\\s*(\"[^\"]*\"|'[^']*')").matcher(table);
         return m.find() ? m.group(1).substring(1, m.group(1).length() - 1) : "";
     }
 
-    private static boolean unbalanced(CharSequence value) {
+    static boolean unbalanced(CharSequence value) {
         int depth = 0;
         char quote = 0;
         for (int i = 0; i < value.length(); i++) {
@@ -175,7 +175,7 @@ final class PythonFiles {
         return depth > 0;
     }
 
-    private static String withoutComment(String line) {
+    static String withoutComment(String line) {
         char quote = 0;
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
