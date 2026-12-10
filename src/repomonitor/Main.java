@@ -38,6 +38,7 @@ public class Main {
                                   (package.json, requirements*.txt, pyproject.toml, Pipfile, pom.xml,
                                   build.gradle(.kts), libs.versions.toml)
               --npm FILE          same as --deps
+              --format F          text (default) or markdown, for a CI summary or pull request comment
               --max N             check at most N repos per run (default %d)
               --history DIR       save this run in DIR and report what changed since earlier runs
                                   (keeps the last %d runs)
@@ -62,6 +63,7 @@ public class Main {
         Path historyDir = null;
         boolean failOnChanges = false;
         Path depsFile = null;
+        boolean markdown = false;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--help", "-h" -> {
@@ -93,6 +95,14 @@ public class Main {
                     if (depsFile != null) usageError("Give only one dependency file.");
                     depsFile = Path.of(args[++i]);
                 }
+                case "--format" -> {
+                    if (i + 1 >= args.length) usageError("--format needs \"text\" or \"markdown\".");
+                    String f = args[++i];
+                    if (!f.equals("text") && !f.equals("markdown")) {
+                        usageError("--format must be \"text\" or \"markdown\", not \"" + f + "\".");
+                    }
+                    markdown = f.equals("markdown");
+                }
                 case "--no-ai" -> useAi = false;
                 case "--no-fork-search" -> findForks = false;
                 case "--include-forks" -> forks = true;
@@ -107,10 +117,18 @@ public class Main {
                 }
             }
         }
+        if (markdown) {   // the report has emoji; Windows consoles otherwise print them as "?"
+            System.setOut(new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true,
+                    java.nio.charset.StandardCharsets.UTF_8));
+        }
         Dependencies.Mapping npm = null;   // the dependency file's mapping, for labels
         if (depsFile != null) {
-            npm = loadDeps(depsFile, !targets.isEmpty());
+            npm = loadDeps(depsFile, !targets.isEmpty() || markdown, markdown);
             targets.addAll(npm.repos().keySet());
+            if (targets.isEmpty() && markdown) {   // nothing to check is a result, not an error, in CI
+                System.out.print(markdown(depsFile.toString(), new Checker.Report(List.of(), 0, null), months, npm, null));
+                System.exit(0);
+            }
         }
         if (targets.isEmpty()) usageError("Give at least one repo (owner/name) or owner/*.");
         if (failOnChanges && historyDir == null) usageError("--fail-on changes needs --history DIR.");
@@ -149,14 +167,19 @@ public class Main {
                 changes.put(e.repo(), c);
                 worse |= History.worse(c, e);
             }
-            printChanges(run, changes, earlier);
+            if (!markdown) printChanges(run, changes, earlier);
             try {
                 history.save(run);
             } catch (java.io.IOException e) {
                 System.err.println("Could not save history in " + historyDir + ": " + e.getMessage());
             }
         }
-        print(report, months, changes, npm);
+        if (markdown) {
+            System.out.print(markdown(depsFile == null ? String.join(", ", targets) : depsFile.toString(),
+                    report, months, npm, null));
+        } else {
+            print(report, months, changes, npm);
+        }
         boolean problem = failOnChanges ? worse : report.stale() > 0 || report.errors() > 0;
         System.exit(problem ? 1 : 0);
     }
@@ -165,7 +188,8 @@ public class Main {
      * Reads and maps a build file, printing what was found. Exits 2 if the file can't be read, or if nothing
      * could be mapped and no other targets were given.
      */
-    private static Dependencies.Mapping loadDeps(Path file, boolean otherTargets) {
+    private static Dependencies.Mapping loadDeps(Path file, boolean otherTargets, boolean markdown) {
+        java.io.PrintStream out = markdown ? System.err : System.out;   // markdown: stdout is only the report
         Dependencies.Parsed parsed;
         try {
             parsed = Dependencies.read(file);
@@ -177,14 +201,14 @@ public class Main {
         List<Dependencies.Dependency> deps = parsed.deps();
         String eco = parsed.ecosystem();
         if (deps.isEmpty() && parsed.unread().isEmpty()) {
-            System.out.println(eco + ": no dependencies found in " + file + ".");
-            System.out.println();
+            out.println(eco + ": no dependencies found in " + file + ".");
+            out.println();
             return new Dependencies.Mapping(Map.of(), List.of());
         }
         if (!deps.isEmpty()) System.err.println("Looking up " + deps.size() + " " + eco + " " + Dependencies.noun(eco, deps.size()) + "...");
         try {
             Dependencies.Mapping m = Dependencies.lookUp(parsed);
-            System.out.println(depsSummary(eco, m));
+            out.println(depsSummary(eco, m));
             if (m.repos().isEmpty() && m.packageCount() > 0 && !otherTargets) {
                 usageError("None of the " + eco + " " + Dependencies.noun(eco, 2) + " could be mapped to a GitHub repo.");
             }
@@ -241,6 +265,91 @@ public class Main {
         }
         if (shown == 0) System.out.println("  nothing changed");
         System.out.println();
+    }
+
+    /**
+     * The report as GitHub Markdown, for a CI run summary or pull request comment. deps may be null (no
+     * --deps). newNames: dependencies added since --deps-baseline, or null without a baseline.
+     */
+    static String markdown(String file, Checker.Report report, int months, Dependencies.Mapping deps,
+                           Set<String> newNames) {
+        Dependencies.Mapping m = deps == null ? new Dependencies.Mapping(Map.of(), List.of()) : deps;
+        StringBuilder md = new StringBuilder("## Dependency health: `" + file + "`\n\n");
+        List<Checker.Result> results = new ArrayList<>(report.results());
+        if (results.isEmpty()) {
+            md.append("No dependencies with a GitHub repository to check.\n");
+        } else {
+            if (newNames != null) {
+                long added = results.stream().filter(r -> r.stale() || r.health() == null)
+                        .flatMap(r -> m.repos().getOrDefault(r.repo(), List.of()).stream())
+                        .filter(d -> newNames.contains(d.name())).count();
+                md.append(added == 0 ? "No dependency added in this change comes from a stale or unreachable repo.\n\n"
+                        : "**" + added + (added == 1 ? " dependency added in this change comes"
+                                                     : " dependencies added in this change come")
+                          + " from a stale or unreachable repo.**\n\n");
+            }
+            long stale = report.stale();
+            long errors = report.errors();
+            md.append(stale).append(" of ").append(results.size()).append(" repos look unmaintained (no upkeep by a person in ")
+                    .append(months).append("+ months)")
+                    .append(errors > 0 ? ", " + errors + " could not be checked.\n\n" : ".\n\n");
+            results.sort(java.util.Comparator.comparingInt(r -> rank(r, m, newNames)));   // stable: keeps check order
+            md.append("| Status | Repository | Dependency | Last upkeep | Note |\n|---|---|---|---|---|\n");
+            for (Checker.Result r : results) {
+                RepoHealth h = r.health();
+                String status = h == null ? "⚠️ Error" : r.stale() ? "🔴 Stale" : "🟢 Active";
+                if (h != null && h.archived()) status += " (archived)";
+                String names = String.join(", ", m.repos().getOrDefault(r.repo(), List.of()).stream()
+                        .map(d -> cell(d.name()) + (d.dev() ? " (dev)" : "")
+                                  + (newNames != null && newNames.contains(d.name()) ? " **(new)**" : ""))
+                        .toList());
+                String upkeep = h == null ? "" : h.lastActivity().at().toLocalDate() + " (" + h.daysSinceActivity() + " days)";
+                List<String> note = new ArrayList<>();
+                if (h == null) note.add(cell(r.error()));
+                if (r.verdict() != null) note.add("AI: " + cell(r.verdict()));
+                if (h != null && h.activeForks() != null && !h.activeForks().isEmpty()) {
+                    String fork = h.activeForks().get(0).fullName();
+                    note.add("fork: [" + fork + "](https://github.com/" + fork + ")");
+                }
+                md.append("| ").append(status).append(" | [").append(r.repo()).append("](https://github.com/")
+                        .append(r.repo()).append(") | ").append(names).append(" | ").append(upkeep).append(" | ")
+                        .append(String.join(" · ", note)).append(" |\n");
+            }
+            if (report.notChecked() > 0) {
+                md.append("\n").append(report.notChecked()).append(" more repos were not checked because of --max.\n");
+            }
+            if (report.claudeProblem() != null) {
+                md.append("\nClaude was skipped after the first failure: ").append(cell(report.claudeProblem())).append(".\n");
+            }
+        }
+        if (!m.unmapped().isEmpty()) {
+            int n = m.unmapped().size();
+            md.append("\n<details><summary>").append(n).append(n == 1 ? " dependency" : " dependencies")
+                    .append(" not checked</summary>\n\n");
+            for (Dependencies.Unmapped u : m.unmapped()) {
+                md.append("- `").append(u.dependency().name().replace("`", "'")).append("`")
+                        .append(u.dependency().dev() ? " (dev)" : "").append(": ").append(cell(u.reason())).append('\n');
+            }
+            md.append("\n</details>\n");
+        }
+        md.append("\n<sub>Checked by [Repo Health Monitor](https://github.com/ElliottRutherford/RepoMonitor). ")
+                .append("Stale: no commit, release, merged PR or maintainer reply by a person in ").append(months)
+                .append(" months.</sub>\n");
+        return md.toString();
+    }
+
+    /** Table order: new problems, then stale, then unreachable, then active. */
+    private static int rank(Checker.Result r, Dependencies.Mapping m, Set<String> newNames) {
+        boolean problem = r.stale() || r.health() == null;
+        boolean added = newNames != null && m.repos().getOrDefault(r.repo(), List.of()).stream()
+                .anyMatch(d -> newNames.contains(d.name()));
+        if (problem && added) return 0;
+        return r.stale() ? 1 : r.health() == null ? 2 : 3;
+    }
+
+    /** Text that is safe inside one Markdown table cell. */
+    private static String cell(String text) {
+        return text == null ? "" : text.replace("|", "\\|").replaceAll("\\s*\\R\\s*", " ").strip();
     }
 
     /** One line per repo, then full details for the stale ones and the errors. */

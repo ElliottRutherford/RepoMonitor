@@ -2,11 +2,16 @@ package repomonitor;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The npm summary the command line prints before checking. */
 class MainTest {
@@ -47,5 +52,83 @@ class MainTest {
                 maven: 4 dependencies, 3 mapped to 2 repos, 1 not mapped:
                   org.a:$v  name set by a variable
                 """, Main.depsSummary("maven", m));
+    }
+
+    // ---------- Markdown report ----------
+
+    static final OffsetDateTime NOW = OffsetDateTime.of(2026, 12, 10, 12, 0, 0, 0, ZoneOffset.UTC);
+
+    /** A checked repo whose last commit by a person was daysAgo days ago (stale past 6 months). */
+    static Checker.Result checked(String repo, int daysAgo, String verdict) {
+        RepoHealth h = new RepoHealth(repo, "", false, "main", 6, NOW, NOW.minusYears(5), NOW.minusDays(daysAgo), 0,
+                List.of(new RepoHealth.Commit(NOW.minusDays(daysAgo), "alice", "fix", false)), null,
+                List.of(), List.of(), List.of(), null);
+        return new Checker.Result(repo, h, null, verdict == null ? null : "summary", verdict);
+    }
+
+    static Checker.Result failed(String repo, String error) {
+        return new Checker.Result(repo, null, error, null, null);
+    }
+
+    static Dependencies.Mapping mapping(String... repoAndNames) {
+        Map<String, List<Dependencies.Dependency>> repos = new LinkedHashMap<>();
+        for (int i = 0; i < repoAndNames.length; i += 2) {
+            repos.computeIfAbsent(repoAndNames[i], k -> new java.util.ArrayList<>()).add(dep(repoAndNames[i + 1], false));
+        }
+        return new Dependencies.Mapping(repos, List.of(
+                new Dependencies.Unmapped(dep("internal-lib", true), "not found on Maven Central")));
+    }
+
+    @Test
+    void markdownTableOrderAndCounts() {
+        Checker.Report report = new Checker.Report(List.of(
+                checked("o/active", 10, null),
+                checked("o/old", 900, "ABANDONED"),
+                failed("o/gone", "GitHub API 404: not found"),
+                checked("o/newold", 400, null)), 0, null);
+        Dependencies.Mapping m = mapping("o/active", "g:active", "o/old", "g:old", "o/gone", "g:gone",
+                "o/newold", "g:newold");
+        String md = Main.markdown("pom.xml", report, 6, m, Set.of("g:newold", "g:active"));
+        assertTrue(md.startsWith("## Dependency health: `pom.xml`\n"), md);
+        assertTrue(md.contains("**1 dependency added in this change comes from a stale or unreachable repo.**"), md);
+        assertTrue(md.contains("2 of 4 repos look unmaintained (no upkeep by a person in 6+ months), "
+                + "1 could not be checked."), md);
+        int newold = md.indexOf("[o/newold](https://github.com/o/newold)");
+        int old = md.indexOf("[o/old](https://github.com/o/old)");
+        int gone = md.indexOf("[o/gone](https://github.com/o/gone)");
+        int active = md.indexOf("[o/active](https://github.com/o/active)");
+        assertTrue(0 < newold && newold < old && old < gone && gone < active, md);
+        assertTrue(md.contains("| g:newold **(new)** |"), md);
+        assertTrue(md.contains("| g:active **(new)** |"), md);
+        assertTrue(md.contains("AI: ABANDONED"), md);
+        assertTrue(md.contains("<details><summary>1 dependency not checked</summary>"), md);
+        assertTrue(md.contains("- `internal-lib` (dev): not found on Maven Central"), md);
+    }
+
+    @Test
+    void markdownWithoutBaseline() {
+        Checker.Report report = new Checker.Report(List.of(checked("o/active", 10, null)), 0, null);
+        String md = Main.markdown("package.json", report, 6, mapping("o/active", "a"), null);
+        assertFalse(md.contains("(new)"), md);
+        assertFalse(md.contains("added in this change"), md);
+        assertTrue(md.contains("0 of 1 repos look unmaintained"), md);
+    }
+
+    @Test
+    void markdownEscapesCells() {
+        Checker.Report report = new Checker.Report(List.of(
+                checked("o/old", 900, "SLOW|MOVING\nsecond line"),
+                failed("o/x", "bad | thing\nhappened")), 0, null);
+        String md = Main.markdown("pom.xml", report, 6, mapping("o/old", "a", "o/x", "b"), null);
+        assertTrue(md.contains("SLOW\\|MOVING second line"), md);
+        assertTrue(md.contains("bad \\| thing happened"), md);
+    }
+
+    @Test
+    void markdownWithNothingToCheck() {
+        String md = Main.markdown("pom.xml", new Checker.Report(List.of(), 0, null), 6,
+                new Dependencies.Mapping(Map.of(), List.of()), null);
+        assertTrue(md.contains("No dependencies with a GitHub repository to check."), md);
+        assertFalse(md.contains("| Repository |"), md);
     }
 }
