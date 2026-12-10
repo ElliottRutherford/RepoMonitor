@@ -1,5 +1,5 @@
 # Runs this repo's own action (uses: ./) on its own build file: proof that the action works, and a live
-# example of the pull request comment.
+# example of the pull request comment. The formats job runs it on one sample file per supported format.
 name: Action self-test
 
 on:
@@ -9,6 +9,7 @@ on:
       - action.yml
       - src/**
       - .github/workflows/action-self-test.yml
+      - .github/samples/**
   workflow_dispatch:
 
 permissions:
@@ -23,6 +24,44 @@ jobs:
       - uses: ./
         with:
           deps: build.gradle.kts
+
+  # One sample per format: each must map to the expected repos, with no registry lookup error.
+  formats:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { deps: .github/samples/npm/package.json, expect: "expressjs/express lodash/lodash" }
+          - { deps: .github/samples/pip/requirements.txt, expect: "psf/requests pallets/flask" }
+          - { deps: .github/samples/pyproject/pyproject.toml, expect: "encode/httpx pydantic/pydantic" }
+          - { deps: .github/samples/pipenv/Pipfile, expect: "django/django pytest-dev/pytest" }
+          - { deps: .github/samples/maven/pom.xml, expect: "google/guava qos-ch/slf4j" }
+          - { deps: .github/samples/catalog/libs.versions.toml, expect: "google/guava qos-ch/slf4j" }
+          - { deps: .github/samples/go/go.mod, expect: "spf13/cobra golang/text" }
+          - { deps: .github/samples/cargo/Cargo.toml, expect: "serde-rs/serde tokio-rs/tokio" }
+          - { deps: .github/samples/ruby/Gemfile, expect: "rails/rails sparklemotion/nokogiri rspec/rspec-rails" }
+          - { deps: .github/samples/php/composer.json, expect: "Seldaek/monolog symfony/console sebastianbergmann/phpunit" }
+    steps:
+      - uses: actions/checkout@v7
+      - id: health
+        uses: ./
+        with:
+          deps: ${{ matrix.deps }}
+          fail-on: never   # a sample repo going stale isn't a bug here; the mapping below is
+          comment: "false"
+      - name: Check the mapping
+        shell: bash
+        env:
+          REPORT: ${{ steps.health.outputs.report-file }}
+          EXPECT: ${{ matrix.expect }}
+        run: |
+          test -s "$REPORT" || { echo "::error::No report was written"; exit 1; }
+          for repo in $EXPECT; do
+            grep -qF "](https://github.com/$repo)" "$REPORT" || { echo "::error::$repo is missing from the report"; failed=1; }
+          done
+          if grep -qiE '[a-z] error: ' "$REPORT"; then echo "::error::A lookup failed:"; grep -iE '[a-z] error: ' "$REPORT"; failed=1; fi
+          exit "${failed:-0}"
 
   # By hand only (Actions tab, "Run workflow" on main): run it twice; the second run continues from the history
   # the first saved and shows "What changed since the last run" or "No changes since…".
