@@ -63,9 +63,11 @@ final class Dependencies {
         return u.reason().contains("error: ");
     }
 
-    /** The form two names are compared in: Python's normalized name, otherwise lower case. */
+    /** The form two names are compared in: Python's normalized name, a crate with _ as -, otherwise lower case. */
     static String key(String ecosystem, String name) {
-        return ecosystem.equals("pypi") ? PythonFiles.normalize(name) : name.toLowerCase(Locale.ROOT);
+        if (ecosystem.equals("pypi")) return PythonFiles.normalize(name);
+        if (ecosystem.equals("cargo")) return name.toLowerCase(Locale.ROOT).replace('_', '-');   // crates.io: one name
+        return name.toLowerCase(Locale.ROOT);
     }
 
     /** Names in current (read or not) that baseline doesn't have: what a change adds. */

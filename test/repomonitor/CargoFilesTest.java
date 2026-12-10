@@ -93,4 +93,26 @@ class CargoFilesTest {
         Dependencies.Parsed p = CargoFiles.parse("[dependencies]\ntokio = { version = \"1\", features = [\n  \"full\",\n] }\nrand = \"0.8\"\n");
         assertEquals(List.of("tokio", "rand"), names(p));
     }
+
+    @Test
+    void dottedKeys() {
+        Dependencies.Parsed p = CargoFiles.parse("""
+                [dependencies]
+                tokio.workspace = true
+                serde.version = "1"
+                serde.features = ["derive"]
+                mylib.path = "../mylib"
+                rand = "0.8"
+                """);
+        assertEquals(List.of("tokio", "serde", "rand"), names(p));
+        assertEquals("1", p.deps().get(1).spec());
+        assertEquals(List.of("mylib -> " + NpmRegistry.NON_REGISTRY), unread(p));
+    }
+
+    @Test
+    void registryIndexIsNotCratesIo() {
+        Dependencies.Parsed p = CargoFiles.parse("[dependencies]\nfoo = { version = \"1\", registry-index = \"https://corp/index\" }\n");
+        assertEquals(List.of(), names(p));
+        assertEquals(List.of("foo -> not on crates.io (registry https://corp/index)"), unread(p));
+    }
 }

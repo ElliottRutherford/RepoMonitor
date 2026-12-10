@@ -1,7 +1,10 @@
 package repomonitor;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 
@@ -26,14 +29,16 @@ final class CargoFiles {
         List<Unmapped> unread = new ArrayList<>();
         String section = null;   // the dependency section we are in, or null
         String table = null;     // crate name of a [dependencies.<name>] table
-        StringBuilder tableBody = new StringBuilder();
+        // the section's entries in file order: crate -> its value; dotted keys (serde.version = "1") and the table
+        // form build an inline table "{ version = "1", … }"
+        Map<String, StringBuilder> entries = new LinkedHashMap<>();
+        Set<String> built = new HashSet<>();
         String[] lines = text.split("\\R");
         for (int i = 0; i < lines.length; i++) {
             String line = PythonFiles.withoutComment(lines[i]).strip();
             if (line.startsWith("[")) {
-                if (table != null) entry(table, "{" + tableBody + "}", dev(section), deps, unread);
+                flush(entries, built, section, deps, unread);
                 table = null;
-                tableBody.setLength(0);
                 section = null;
                 if (line.startsWith("[[")) continue;   // [[bin]] and friends
                 List<String> path = segments(line.substring(1, line.lastIndexOf(']') < 1 ? line.length() : line.lastIndexOf(']')));
@@ -53,12 +58,31 @@ final class CargoFiles {
             while (PythonFiles.unbalanced(value) && i + 1 < lines.length) {
                 value.append(' ').append(PythonFiles.withoutComment(lines[++i]));
             }
-            String key = m.group(1).replaceAll("^[\"']|[\"']$", "");
-            if (table != null) tableBody.append(tableBody.isEmpty() ? " " : ", ").append(key).append(" = ").append(value.toString().strip());
-            else entry(key, value.toString().strip(), dev(section), deps, unread);
+            String rawKey = m.group(1);
+            String key = rawKey.replaceAll("^[\"']|[\"']$", "");
+            int dot = rawKey.startsWith("\"") || rawKey.startsWith("'") ? -1 : key.indexOf('.');
+            String crate = table != null ? table : dot > 0 ? key.substring(0, dot) : key;
+            String sub = table != null ? key : dot > 0 ? key.substring(dot + 1) : null;
+            if (sub == null) {
+                entries.put(crate, new StringBuilder(value.toString().strip()));
+            } else {
+                StringBuilder body = entries.computeIfAbsent(crate, k -> new StringBuilder());
+                built.add(crate);
+                body.append(body.isEmpty() ? "" : ", ").append(sub).append(" = ").append(value.toString().strip());
+            }
         }
-        if (table != null) entry(table, "{" + tableBody + "}", dev(section), deps, unread);
+        flush(entries, built, section, deps, unread);
         return new Parsed("cargo", deps, unread);
+    }
+
+    private static void flush(Map<String, StringBuilder> entries, Set<String> built, String section,
+                              List<Dependency> deps, List<Unmapped> unread) {
+        for (Map.Entry<String, StringBuilder> e : entries.entrySet()) {
+            String value = built.contains(e.getKey()) ? "{ " + e.getValue() + " }" : e.getValue().toString();
+            entry(e.getKey(), value, dev(section), deps, unread);
+        }
+        entries.clear();
+        built.clear();
     }
 
     private static boolean dev(String section) {
@@ -98,6 +122,7 @@ final class CargoFiles {
         String name = renamed.isEmpty() ? key : renamed;
         String git = PythonFiles.inline(value, "git");
         String registry = PythonFiles.inline(value, "registry");
+        if (registry.isEmpty()) registry = PythonFiles.inline(value, "registry-index");
         if (!git.isEmpty()) {
             if (PythonFiles.gitHubRepo(git) != null) deps.add(new Dependency(name, git, dev));
             else unread.add(new Unmapped(new Dependency(name, "", dev), NpmRegistry.NON_REGISTRY));

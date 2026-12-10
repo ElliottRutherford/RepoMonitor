@@ -66,6 +66,13 @@ class DependenciesTest {
     }
 
     @Test
+    void cargoNamesCompareUnderscoreAndDash() {
+        Dependencies.Parsed now = new Dependencies.Parsed("cargo", List.of(dep("serde-json", "1", false)), List.of());
+        Dependencies.Parsed base = new Dependencies.Parsed("cargo", List.of(dep("serde_json", "1", false)), List.of());
+        assertEquals(java.util.Set.of(), Dependencies.newNames(now, base));
+    }
+
+    @Test
     void dispatchesCargo(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("Cargo.toml"), "[dependencies]\nserde = \"1\"\n");
         Dependencies.Parsed p = Dependencies.read(dir.resolve("Cargo.toml"));
