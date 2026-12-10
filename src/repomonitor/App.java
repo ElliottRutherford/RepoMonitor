@@ -87,6 +87,7 @@ public class App extends Application {
         final SimpleStringProperty verdict = new SimpleStringProperty("");
         final SimpleStringProperty change = new SimpleStringProperty("");
         final SimpleStringProperty fork = new SimpleStringProperty("");       // best active fork, "" if none
+        final SimpleStringProperty pkg = new SimpleStringProperty("");        // npm packages from Load package.json, "" if none
         String forkNote = "";
         final SimpleStringProperty detail = new SimpleStringProperty("");
 
@@ -141,6 +142,7 @@ public class App extends Application {
     private static final String TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
 
     private final ObservableList<Row> rows = FXCollections.observableArrayList();
+    private NpmRegistry.Mapping npm;   // from the last Load package.json, null if none
     private final History history = History.forUser();
     private List<History.Run> runs = new ArrayList<>();   // saved runs, newest first
     private final FilteredList<Row> filtered = new FilteredList<>(rows);
@@ -200,7 +202,10 @@ public class App extends Application {
         loadFile.setOnAction(e -> loadReposFromFile(repoInput));
         loadFile.setTooltip(tip("Add the repositories listed in a text file (one per line; lines starting "
                 + "with # are ignored), such as repos.txt from this project."));
-        HBox repoHeader = new HBox(stepHeader("1", "REPOSITORIES TO CHECK", false), spacer(), loadFile);
+        Hyperlink loadNpm = smallLink("Load package.json…");
+        loadNpm.setOnAction(e -> loadNpmPackages(repoInput));
+        loadNpm.setTooltip(tip("Check the GitHub repos behind a package.json's dependencies."));
+        HBox repoHeader = new HBox(6, stepHeader("1", "REPOSITORIES TO CHECK", false), spacer(), loadNpm, loadFile);
         repoHeader.setAlignment(Pos.BOTTOM_LEFT);
         Label repoHint = hint("One per line. Use owner/* to check every repository of a user or organization.");
 
@@ -344,6 +349,7 @@ public class App extends Application {
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
 
         TableColumn<Row, String> repoCol = col("Repository", 190, r -> r.repo);
+        TableColumn<Row, String> pkgCol = col("Package", 150, r -> r.pkg);
         TableColumn<Row, String> statusCol = col("Status", 80, r -> r.status);
         statusCol.setCellFactory(c -> badgeCell());
         TableColumn<Row, String> lastCol = col("Last upkeep", 95, r -> r.lastActivity);
@@ -368,6 +374,7 @@ public class App extends Application {
         changeCol.setCellFactory(c -> badgeCell());
         TableColumn<Row, String> forkCol = col("Active fork", 150, r -> r.fork);
         table.getColumns().add(repoCol);
+        table.getColumns().add(pkgCol);
         table.getColumns().add(statusCol);
         table.getColumns().add(changeCol);
         table.getColumns().add(lastCol);
@@ -375,6 +382,7 @@ public class App extends Application {
         table.getColumns().add(sourceCol);
         table.getColumns().add(verdictCol);
         table.getColumns().add(forkCol);
+        explain(pkgCol, "npm packages that depend on this repo (from Load package.json…).");
         explain(repoCol, "The repository, as owner/name. Double-click a row to open it on GitHub.");
         explain(statusCol, "Active: a person did upkeep within your window. Stale: nobody did. "
                 + "Archived: made read-only by its owner. Error: could not be checked (click the row for why).");
@@ -608,10 +616,11 @@ public class App extends Application {
         detailTitle.setText(row.repo.get());
         styleBadge(detailStatus, row.status.get());
         styleBadge(detailVerdict, row.verdict.get());
-        detailSource.setText(row.failed ? "The check failed for this repository."
+        detailSource.setText((row.pkg.get().isEmpty() ? "" : "npm: " + row.pkg.get() + ".  ")
+                + (row.failed ? "The check failed for this repository."
                 : "Last upkeep " + row.lastActivity.get() + " (" + row.days.get() + " days ago, "
                   + row.source.get() + ")"
-                  + (row.description.isBlank() ? "" : "  \u00b7  " + row.description));
+                  + (row.description.isBlank() ? "" : "  \u00b7  " + row.description)));
         detailHistory.setText(timelineText(row));
         detailText.setText(row.detail.get());
         detailText.positionCaret(0);
@@ -777,6 +786,66 @@ public class App extends Application {
         }
     }
 
+    /** Reads a package.json, finds each dependency's GitHub repo (off the UI thread) and adds them to the list. */
+    private void loadNpmPackages(TextArea repoInput) {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Load package.json");
+        chooser.getExtensionFilters().addAll(
+                new FileChooser.ExtensionFilter("package.json", "package.json", "*.json"),
+                new FileChooser.ExtensionFilter("All files", "*.*"));
+        File file = chooser.showOpenDialog(stage);
+        if (file == null) return;
+        List<NpmRegistry.Dependency> deps;
+        try {
+            deps = NpmRegistry.parse(Files.readString(file.toPath(), StandardCharsets.UTF_8));
+        } catch (IOException | IllegalArgumentException ex) {
+            error("Could not read " + file.getName(), ex.getMessage());
+            return;
+        }
+        if (deps.isEmpty()) {
+            status.setText("No dependencies found in " + file.getName() + ".");
+            return;
+        }
+        status.setText("Looking up " + deps.size() + " npm packages…");
+        Thread lookup = new Thread(() -> {
+            try {
+                NpmRegistry.Mapping m = new NpmRegistry().map(deps);
+                Platform.runLater(() -> showNpmMapping(m, repoInput));
+            } catch (InterruptedException ex) {
+                Platform.runLater(() -> status.setText("npm lookup interrupted."));
+            }
+        }, "npm-lookup");
+        lookup.setDaemon(true);
+        lookup.start();
+    }
+
+    /** Adds the mapped repos to the list and says which packages could not be mapped. */
+    private void showNpmMapping(NpmRegistry.Mapping m, TextArea repoInput) {
+        npm = m;
+        if (!m.repos().isEmpty()) {
+            String existing = repoInput.getText().strip();
+            repoInput.setText((existing.isEmpty() ? "" : existing + "\n") + String.join("\n", m.repos().keySet()));
+        }
+        int mapped = m.packageCount() - m.unmapped().size();
+        String summary = mapped + " of " + m.packageCount() + " packages map to " + m.repos().size() + " GitHub repos.";
+        if (m.unmapped().isEmpty()) {
+            status.setText(m.packageCount() + " packages map to " + m.repos().size() + " GitHub repos.");
+            return;
+        }
+        status.setText(summary);
+        StringBuilder sb = new StringBuilder();
+        for (NpmRegistry.Unmapped u : m.unmapped()) {
+            sb.append(u.dependency().name()).append(u.dependency().dev() ? " (dev)" : "")
+                    .append("  —  ").append(u.reason()).append('\n');
+        }
+        Alert alert = new Alert(Alert.AlertType.INFORMATION, sb.toString().strip());
+        alert.initOwner(stage);
+        alert.setTitle("npm packages");
+        alert.setHeaderText(summary.substring(0, summary.length() - 1) + ". Not mapped:");
+        alert.getDialogPane().getStylesheets().add(Theme.stylesheet());
+        alert.showAndWait();
+    }
+
     private void exportCsv() {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Export results");
@@ -784,9 +853,9 @@ public class App extends Application {
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("CSV", "*.csv"));
         File file = chooser.showSaveDialog(stage);
         if (file == null) return;
-        StringBuilder sb = new StringBuilder("repository,status,change,last_upkeep,days_ago,from,ai_verdict,active_fork\r\n");
+        StringBuilder sb = new StringBuilder("repository,package,status,change,last_upkeep,days_ago,from,ai_verdict,active_fork\r\n");
         for (Row r : table.getItems()) {   // what is shown, in the shown order
-            sb.append(String.join(",", csv(r.repo.get()), csv(r.status.get()), csv(r.change.get()),
+            sb.append(String.join(",", csv(r.repo.get()), csv(r.pkg.get()), csv(r.status.get()), csv(r.change.get()),
                     csv(r.lastActivity.get()),
                     csv(r.days.get()), csv(r.source.get()), csv(r.verdict.get()),
                     csv(r.fork.get()))).append("\r\n");
@@ -907,6 +976,7 @@ public class App extends Application {
     private void addRow(Checker.Result result, Map<String, Row> byRepo, List<History.Run> earlier,
                         OffsetDateTime checkedAt) {
         Row r = new Row(result, checkedAt);
+        if (npm != null) r.pkg.set(npm.label(result.repo()));
         r.change.set(History.change(History.entryOf(result), earlier).label);
         byRepo.put(result.repo(), r);
         Platform.runLater(() -> {
