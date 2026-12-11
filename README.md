@@ -158,12 +158,12 @@ When the build file has a lock file beside it, it is read too. Nothing to set up
 
 | Build file | Lock file read |
 |---|---|
-| package.json | package-lock.json or npm-shrinkwrap.json (npm 7 or later); else pnpm-lock.yaml or yarn.lock (classic or Yarn 2+), in the same folder or up to 3 above (workspaces) |
-| Cargo.toml | Cargo.lock, in the same folder or up to 3 above (workspaces) |
+| package.json | package-lock.json or npm-shrinkwrap.json (npm 7 or later); else pnpm-lock.yaml or yarn.lock (classic or Yarn 2+), in the same folder or in a workspace root up to 3 above |
+| Cargo.toml | Cargo.lock, in the same folder or in a workspace root up to 3 above |
 | composer.json | composer.lock |
 | Gemfile | Gemfile.lock |
 | pubspec.yaml | pubspec.lock |
-| pyproject.toml | poetry.lock, for Poetry projects; otherwise uv.lock, in the same folder or up to 3 above |
+| pyproject.toml | poetry.lock, for Poetry projects; otherwise uv.lock, in the same folder or in a workspace root up to 3 above |
 | Pipfile | Pipfile.lock |
 
 - Each dependency is checked at the version the lock file holds (`1 known vulnerability in locked 2.88.0: GHSA-…`),
@@ -176,7 +176,9 @@ When the build file has a lock file beside it, it is read too. Nothing to set up
     qs 6.5.6 (via request): 2 known vulnerabilities: GHSA-…, GHSA-…
   ```
   pubspec.lock and Pipfile.lock don't record who needs whom, so their lines say `(pulled in by a dependency)`.
-- In a pnpm workspace only your project's own section of the lock counts. A lock file that can't be read gets a note
+- A lock file in a folder above counts only if that folder sets up a workspace (`pnpm-workspace.yaml`, `"workspaces"` in
+  package.json, `[tool.uv.workspace]` or `[workspace]` in Cargo.toml). In a pnpm workspace only your project's own
+  section of the lock counts. A lock file that can't be read gets a note
   in the summary and the build file's versions are used; it never stops a run.
 - Packages pulled in never fail a run, never count as "new" for `--fail-on new`, and aren't saved in the history.
 

@@ -45,12 +45,14 @@ final class LockFiles {
                 Path at = dir;
                 for (int up = 0; up <= 3 && at != null; up++, at = at.getParent()) {   // pnpm and Yarn workspaces lock at the root
                     Path pnpm = at.resolve("pnpm-lock.yaml");
-                    if (Files.isRegularFile(pnpm)) {
+                    if (Files.isRegularFile(pnpm) && (up == 0 || declaresWorkspace(at, "pnpm-lock.yaml"))) {
                         String importer = at.relativize(dir).toString().replace('\\', '/');
                         return read(pnpm, name, text -> pnpm(text, importer.isEmpty() ? "." : importer, parsed.deps()));
                     }
                     Path yarn = at.resolve("yarn.lock");
-                    if (Files.isRegularFile(yarn)) return read(yarn, name, text -> yarn(text, parsed.deps()));
+                    if (Files.isRegularFile(yarn) && (up == 0 || declaresWorkspace(at, "yarn.lock"))) {
+                        return read(yarn, name, text -> yarn(text, parsed.deps()));
+                    }
                 }
                 return null;
             }
@@ -58,7 +60,7 @@ final class LockFiles {
                 Path at = dir;
                 for (int up = 0; up <= 3 && at != null; up++, at = at.getParent()) {   // a workspace keeps one Cargo.lock at its root
                     Path p = at.resolve("Cargo.lock");
-                    if (Files.isRegularFile(p)) {
+                    if (Files.isRegularFile(p) && (up == 0 || declaresWorkspace(at, "Cargo.lock"))) {
                         String root = cargoName(Files.readString(manifest, StandardCharsets.UTF_8));
                         return read(p, name, text -> cargo(text, root, parsed.deps()));
                     }
@@ -84,7 +86,9 @@ final class LockFiles {
                 Path at = dir;
                 for (int up = 0; up <= 3 && at != null; up++, at = at.getParent()) {   // a uv workspace locks at its root
                     Path uv = at.resolve("uv.lock");
-                    if (Files.isRegularFile(uv)) return read(uv, name, text -> uv(text, parsed.deps()));
+                    if (Files.isRegularFile(uv) && (up == 0 || declaresWorkspace(at, "uv.lock"))) {
+                        return read(uv, name, text -> uv(text, parsed.deps()));
+                    }
                 }
                 return null;
             }
@@ -114,6 +118,23 @@ final class LockFiles {
             return Lock.problem(file, couldNot(file, why.replace("error: ", "").replaceAll("[.\\s]+$", ""), manifest));
         }
         return read(file, manifest, reader, text);
+    }
+
+    /** Whether folder sets up a workspace, so its lock file also covers the projects below it. */
+    private static boolean declaresWorkspace(Path folder, String lockName) {
+        try {
+            return switch (lockName) {
+                case "pnpm-lock.yaml" -> Files.isRegularFile(folder.resolve("pnpm-workspace.yaml"));
+                case "yarn.lock" -> Files.readString(folder.resolve("package.json"), StandardCharsets.UTF_8).contains("\"workspaces\"");
+                case "uv.lock" -> Files.readString(folder.resolve("pyproject.toml"), StandardCharsets.UTF_8).lines()
+                        .anyMatch(l -> l.strip().startsWith("[tool.uv.workspace]"));
+                case "Cargo.lock" -> Files.readString(folder.resolve("Cargo.toml"), StandardCharsets.UTF_8).lines()
+                        .anyMatch(l -> l.strip().startsWith("[workspace]"));
+                default -> false;
+            };
+        } catch (IOException | RuntimeException e) {   // missing or unreadable: not a workspace we can tell
+            return false;
+        }
     }
 
     /** reader's lock, or a note when the text can't be read. */
@@ -708,10 +729,11 @@ final class LockFiles {
             if (n.isEmpty()) continue;
             String source = p.getOrDefault("source", "");
             boolean project = source.matches(".*\\b(editable|virtual)\\s*=.*");   // the project or a workspace member
+            boolean root = source.matches(".*\\b(editable|virtual)\\s*=\\s*\"\\.\".*");
             List<String> deps = new ArrayList<>();
             p.forEach((k, v) -> {
-                // a dependency's dev groups aren't installed with it: only the project's own count
-                if (k.equals("dependencies") || k.startsWith("optional-dependencies.") || project && k.startsWith("dev-dependencies.")) {
+                // dev groups aren't installed with a package that depends on this one: only the workspace root's count
+                if (k.equals("dependencies") || k.startsWith("optional-dependencies.") || root && k.startsWith("dev-dependencies.")) {
                     deps.addAll(uvEdges(v, byName));
                 }
             });

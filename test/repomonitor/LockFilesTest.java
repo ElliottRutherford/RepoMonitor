@@ -186,6 +186,7 @@ class LockFilesTest {
     void readFindsWorkspaceCargoLockAbove(@TempDir Path dir) throws Exception {
         Path member = Files.createDirectories(dir.resolve("crates").resolve("app"));
         Files.writeString(member.resolve("Cargo.toml"), "[package]\nname = \"app\"\n\n[dependencies]\nrand = \"0.8\"\n");
+        Files.writeString(dir.resolve("Cargo.toml"), "[workspace]\nmembers = [\"crates/*\"]\n");
         Files.writeString(dir.resolve("Cargo.lock"), "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"rand\"]\n\n"
                 + "[[package]]\nname = \"rand\"\nversion = \"0.8.5\"\n" + REG);
         assertEquals(Map.of("rand", "0.8.5"), Dependencies.read(member.resolve("Cargo.toml")).lock().direct());
@@ -493,5 +494,24 @@ class LockFilesTest {
         String text = VIRTUAL.replace("dependencies = [\"log\"]", "dependencies = [\"log\", \"serde 0.9.0\"]");
         LockFiles.Lock lock = LockFiles.cargo(text, null, List.of(dep("serde", "1", false)));
         assertEquals(Map.of(), lock.direct());
+    }
+
+    @Test
+    void cargoLockAboveInPackageAndWorkspaceRoot(@TempDir Path dir) throws Exception {
+        Path core = Files.createDirectories(dir.resolve("crates").resolve("core"));
+        Files.writeString(core.resolve("Cargo.toml"), "[package]\nname = \"core\"\n\n[dependencies]\nrand = \"0.8\"\n");
+        Files.writeString(dir.resolve("Cargo.toml"), "[package]\nname = \"app\"\n\n[workspace]\nmembers = [\"crates/core\"]\n");
+        Files.writeString(dir.resolve("Cargo.lock"), "[[package]]\nname = \"core\"\nversion = \"0.1.0\"\ndependencies = [\"rand\"]\n\n"
+                + "[[package]]\nname = \"rand\"\nversion = \"0.8.5\"\n" + REG);
+        assertEquals("Cargo.lock", Dependencies.read(core.resolve("Cargo.toml")).lock().file());
+    }
+
+    @Test
+    void cargoLockAboveWithoutWorkspaceIgnored(@TempDir Path dir) throws Exception {
+        Path core = Files.createDirectories(dir.resolve("examples").resolve("core"));
+        Files.writeString(core.resolve("Cargo.toml"), "[package]\nname = \"core\"\n\n[dependencies]\nrand = \"0.8\"\n");
+        Files.writeString(dir.resolve("Cargo.toml"), "[package]\nname = \"app\"\n");
+        Files.writeString(dir.resolve("Cargo.lock"), "[[package]]\nname = \"rand\"\nversion = \"0.8.5\"\n" + REG);
+        assertNull(Dependencies.read(core.resolve("Cargo.toml")).lock());
     }
 }

@@ -450,6 +450,7 @@ class MoreLockFilesTest {
     void readFindsPnpmInWorkspaceRoot(@TempDir Path dir) throws Exception {
         Path web = Files.createDirectories(dir.resolve("packages").resolve("web"));
         Files.writeString(web.resolve("package.json"), "{\"dependencies\": {\"lodash\": \"^4.17.0\"}}");
+        Files.writeString(dir.resolve("pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n");
         Files.writeString(dir.resolve("pnpm-lock.yaml"), PNPM9);
         LockFiles.Lock lock = Dependencies.read(web.resolve("package.json")).lock();
         assertEquals("pnpm-lock.yaml", lock.file());
@@ -475,6 +476,7 @@ class MoreLockFilesTest {
     void readFindsUvLockAbove(@TempDir Path dir) throws Exception {
         Path member = Files.createDirectories(dir.resolve("libs").resolve("core"));
         Files.writeString(member.resolve("pyproject.toml"), "[project]\nname = \"core\"\ndependencies = [\"anyio>=4\"]\n");
+        Files.writeString(dir.resolve("pyproject.toml"), "[project]\nname = \"root\"\n\n[tool.uv.workspace]\nmembers = [\"libs/*\"]\n");
         Files.writeString(dir.resolve("uv.lock"), UV);
         LockFiles.Lock lock = Dependencies.read(member.resolve("pyproject.toml")).lock();
         assertEquals("uv.lock", lock.file());
@@ -617,5 +619,53 @@ class MoreLockFilesTest {
     @Test
     void yarnFallbackNeverChecksWalked() {
         assertEquals(Map.of(), LockFiles.yarn(BERRY, List.of(dep("mine", "^0.1.0", false))).direct());
+    }
+
+    @Test
+    void pnpmLockAboveWithoutWorkspaceIgnored(@TempDir Path dir) throws Exception {
+        Path x = Files.createDirectories(dir.resolve("examples").resolve("x"));
+        Files.writeString(x.resolve("package.json"), "{\"dependencies\": {\"lodash\": \"^4.17.0\"}}");
+        Files.writeString(dir.resolve("pnpm-lock.yaml"), PNPM9);
+        assertNull(Dependencies.read(x.resolve("package.json")).lock());
+    }
+
+    @Test
+    void yarnLockAboveNeedsWorkspaces(@TempDir Path dir) throws Exception {
+        Path a = Files.createDirectories(dir.resolve("packages").resolve("a"));
+        Files.writeString(a.resolve("package.json"), "{\"dependencies\": {\"express\": \"^4.18.0\"}}");
+        Files.writeString(dir.resolve("yarn.lock"), YARN1);
+        Files.writeString(dir.resolve("package.json"), "{\"name\": \"r\"}");
+        assertNull(Dependencies.read(a.resolve("package.json")).lock());
+        Files.writeString(dir.resolve("package.json"), "{\"workspaces\": [\"packages/*\"]}");
+        assertEquals("yarn.lock", Dependencies.read(a.resolve("package.json")).lock().file());
+    }
+
+    @Test
+    void uvLockAboveNeedsWorkspace(@TempDir Path dir) throws Exception {
+        Path member = Files.createDirectories(dir.resolve("libs").resolve("core"));
+        Files.writeString(member.resolve("pyproject.toml"), "[project]\nname = \"core\"\ndependencies = [\"anyio>=4\"]\n");
+        Files.writeString(dir.resolve("uv.lock"), UV);
+        assertNull(Dependencies.read(member.resolve("pyproject.toml")).lock());
+    }
+
+    @Test
+    void uvMemberDevGroupsNotWalked() {
+        String text = UV + """
+
+                [[package]]
+                name = "core"
+                version = "0.1.0"
+                source = { editable = "libs/core" }
+                dependencies = [
+                    { name = "six" },
+                ]
+
+                [package.dev-dependencies]
+                test = [
+                    { name = "pluggy" },
+                ]
+                """;
+        LockFiles.Lock lock = LockFiles.uv(text, List.of(dep("core", "", false)));
+        assertEquals(List.of(locked("six", "1.16.0", List.of("core"), false)), lock.transitive());
     }
 }
