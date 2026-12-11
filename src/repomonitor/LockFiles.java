@@ -67,6 +67,16 @@ final class LockFiles {
                 Path p = dir.resolve("pubspec.lock");
                 return Files.isRegularFile(p) ? read(p, name, text -> pubspec(text, parsed.deps())) : null;
             }
+            case "pyproject.toml" -> {
+                Path p = dir.resolve("poetry.lock");
+                boolean poetry = Files.readString(manifest, StandardCharsets.UTF_8).lines().anyMatch(l -> l.strip().startsWith("[tool.poetry"));
+                if (poetry && Files.isRegularFile(p)) return read(p, name, text -> poetry(text, parsed.deps()));
+                return notYet(dir, name, "uv.lock");
+            }
+            case "pipfile" -> {
+                Path p = dir.resolve(name + ".lock");
+                return Files.isRegularFile(p) ? read(p, name, text -> pipfile(text, parsed.deps())) : null;
+            }
             default -> {
                 return null;
             }
@@ -386,6 +396,67 @@ final class LockFiles {
             }
         });
         return new Lock("pubspec.lock", versions, transitive, null);
+    }
+
+    // ---------- Python ----------
+
+    static Lock poetry(String text, List<Dependencies.Dependency> direct) {
+        List<Map<String, String>> packages = tables(text, "package");
+        if (packages.isEmpty()) return Lock.problem("poetry.lock", couldNot("poetry.lock", "it has no [[package]] entries", "pyproject.toml"));
+        Map<String, Node> nodes = new LinkedHashMap<>();
+        for (Map<String, String> p : packages) {
+            String n = p.getOrDefault("name", "");
+            if (n.isEmpty()) continue;
+            List<String> deps = new ArrayList<>();
+            p.keySet().forEach(k -> {
+                if (k.startsWith("dependencies.")) deps.add(PythonFiles.normalize(k.substring("dependencies.".length())));
+            });
+            boolean registry = p.getOrDefault("source.type", "legacy").equals("legacy");   // git, directory, file, url: not on PyPI
+            nodes.put(PythonFiles.normalize(n), new Node(n, registry ? p.getOrDefault("version", "") : "", deps));
+        }
+        Map<String, String> ids = new LinkedHashMap<>();
+        for (Dependencies.Dependency d : direct) {
+            if (nodes.containsKey(PythonFiles.normalize(d.name()))) ids.put(d.name(), PythonFiles.normalize(d.name()));
+        }
+        return withDirect("poetry.lock", nodes, direct, ids);
+    }
+
+    static Lock pipfile(String text, List<Dependencies.Dependency> direct) {
+        Object root;
+        try {
+            root = Json.parse(text);
+        } catch (RuntimeException e) {
+            return Lock.problem("Pipfile.lock", couldNot("Pipfile.lock", why(e), "Pipfile"));
+        }
+        if (!(Json.at(root, "default") instanceof Map<?, ?>) && !(Json.at(root, "develop") instanceof Map<?, ?>)) {
+            return Lock.problem("Pipfile.lock", couldNot("Pipfile.lock", "it has no \"default\" section", "Pipfile"));
+        }
+        Map<String, String> versions = new LinkedHashMap<>();   // normalized name to version, default before develop
+        Map<String, String> names = new LinkedHashMap<>();
+        Set<String> inDefault = new HashSet<>();
+        for (String section : List.of("default", "develop")) {
+            if (!(Json.at(root, section) instanceof Map<?, ?> m)) continue;
+            m.forEach((k, v) -> {
+                String version = Json.str(v, "version");
+                if (!version.startsWith("==")) return;   // git, path and file entries have none
+                String key = PythonFiles.normalize(k.toString());
+                versions.putIfAbsent(key, version.substring(2).strip());
+                names.putIfAbsent(key, k.toString());
+                if (section.equals("default")) inDefault.add(key);
+            });
+        }
+        Map<String, String> direct2 = new LinkedHashMap<>();
+        Set<String> directKeys = new HashSet<>();
+        for (Dependencies.Dependency d : direct) {
+            String key = PythonFiles.normalize(d.name());
+            directKeys.add(key);
+            if (versions.containsKey(key)) direct2.put(d.name(), versions.get(key));
+        }
+        List<Locked> transitive = new ArrayList<>();   // Pipfile.lock doesn't record who needs whom
+        versions.forEach((key, v) -> {
+            if (!directKeys.contains(key)) transitive.add(new Locked(names.get(key), v, List.of(), !inDefault.contains(key)));
+        });
+        return new Lock("Pipfile.lock", direct2, transitive, null);
     }
 
     /** The lock with each direct dependency's version (when its node has one) and what they pull in. */
