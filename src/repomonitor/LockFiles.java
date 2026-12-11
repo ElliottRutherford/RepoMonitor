@@ -174,9 +174,13 @@ final class LockFiles {
         for (Dependencies.Dependency d : direct) {
             if (nodes.containsKey("node_modules/" + d.name())) ids.put(d.name(), "node_modules/" + d.name());
         }
+        return npmStyle(file, nodes, direct, ids);
+    }
+
+    /** As withDirect(), for npm-style names: an alias's version belongs to another package, so it gets none. */
+    private static Lock npmStyle(String file, Map<String, Node> nodes, List<Dependencies.Dependency> direct, Map<String, String> ids) {
         Lock lock = withDirect(file, nodes, direct, ids);
         Map<String, String> versions = new LinkedHashMap<>(lock.direct());
-        // an alias's version belongs to another package: checking it under the alias's name would name a version not installed
         ids.forEach((name, id) -> {
             if (!nodes.get(id).name().equals(name)) versions.remove(name);
         });
@@ -193,6 +197,110 @@ final class LockFiles {
             int cut = at.lastIndexOf("/node_modules/");
             at = cut < 0 ? "" : at.substring(0, cut);
         }
+    }
+
+    // ---------- pnpm ----------
+
+    static Lock pnpm(String text, String importer, List<Dependencies.Dependency> direct) {
+        Map<String, Object> root = yaml(text);
+        if (!root.containsKey("lockfileVersion")) {
+            return Lock.problem("pnpm-lock.yaml", couldNot("pnpm-lock.yaml", "it has no lockfileVersion", "package.json"));
+        }
+        // a workspace lists each project under importers; a single project (lockfile v6) keeps its own at the top
+        Object project = root.get("importers") instanceof Map<?, ?> importers ? importers.get(importer)
+                : importer.equals(".") ? root : null;
+        if (!(project instanceof Map<?, ?> own)) {
+            return Lock.problem("pnpm-lock.yaml", couldNot("pnpm-lock.yaml", "it has no entry for " + importer, "package.json"));
+        }
+        Map<String, Node> nodes = new LinkedHashMap<>();
+        Object graph = root.get("snapshots") instanceof Map<?, ?> snapshots ? snapshots : root.get("packages");   // v9 : v6
+        if (graph instanceof Map<?, ?> entries) {
+            entries.forEach((k, v) -> {
+                String id = pnpmKey(k.toString());
+                List<String> deps = new ArrayList<>();
+                for (String section : List.of("dependencies", "optionalDependencies")) {
+                    if (v instanceof Map<?, ?> m && m.get(section) instanceof Map<?, ?> d) {
+                        d.forEach((name, version) -> {
+                            String to = pnpmId(name.toString(), version.toString());
+                            if (to != null) deps.add(to);
+                        });
+                    }
+                }
+                int at = id.replaceFirst("\\(.*$", "").lastIndexOf('@');
+                String version = id.substring(at + 1).replaceFirst("\\(.*$", "");
+                nodes.put(id, new Node(id.substring(0, at), version.matches("\\d.*") ? version : "", deps));
+            });
+        }
+        Map<String, String> ids = new LinkedHashMap<>();
+        for (Dependencies.Dependency d : direct) {
+            for (String section : List.of("dependencies", "devDependencies", "optionalDependencies")) {
+                if (own.get(section) instanceof Map<?, ?> m && m.get(d.name()) != null) {
+                    Object entry = m.get(d.name());
+                    String version = entry instanceof Map<?, ?> e ? String.valueOf(e.get("version")) : entry.toString();
+                    String id = pnpmId(d.name(), version);
+                    if (id != null && nodes.containsKey(id)) ids.put(d.name(), id);
+                }
+            }
+        }
+        return npmStyle("pnpm-lock.yaml", nodes, direct, ids);
+    }
+
+    /** A v6 key "/name@1.0.0(peer@2)" or v5 "/name/1.0.0" as "name@1.0.0(peer@2)". */
+    private static String pnpmKey(String key) {
+        String k = key.startsWith("/") ? key.substring(1) : key;
+        if (k.replaceFirst("\\(.*$", "").lastIndexOf('@') > 0) return k;
+        int slash = k.lastIndexOf('/');
+        return slash > 0 ? k.substring(0, slash) + "@" + k.substring(slash + 1) : k;
+    }
+
+    /** A dependency's node id: "name@version(peers)", or an alias's target ("real@version"); null for link: and file:. */
+    private static String pnpmId(String name, String version) {
+        if (version.startsWith("link:") || version.startsWith("file:")) return null;
+        if (version.matches("\\d.*")) return name + "@" + version;
+        return pnpmKey(version);   // "string-width@4.2.3" (an alias) or "/name@1.0.0" (v6)
+    }
+
+    /**
+     * A tiny reader for the machine-written YAML of lock files: nested "key: value" maps by indentation, quoted keys
+     * and values unquoted; flow values ({...}, [...]) stay text and list items are skipped.
+     */
+    static Map<String, Object> yaml(String text) {
+        Map<String, Object> root = new LinkedHashMap<>();
+        ArrayDeque<Object[]> stack = new ArrayDeque<>();   // {indent, map}
+        stack.push(new Object[]{-1, root});
+        for (String raw : text.split("\\R")) {
+            String line = raw.stripTrailing();
+            String t = line.stripLeading();
+            if (t.isEmpty() || t.startsWith("#") || t.startsWith("- ") || t.equals("-")) continue;
+            int indent = line.length() - t.length();
+            String key;
+            String rest;
+            if (t.startsWith("\"") || t.startsWith("'")) {
+                int end = t.indexOf(t.charAt(0), 1);
+                if (end < 0) throw new IllegalArgumentException("unclosed quote");
+                key = t.substring(1, end);
+                rest = t.substring(end + 1);
+                if (!rest.startsWith(":")) throw new IllegalArgumentException("expected ':' after " + key);
+                rest = rest.substring(1);
+            } else {
+                int colon = t.endsWith(":") ? t.length() - 1 : t.indexOf(": ");
+                if (colon < 0) throw new IllegalArgumentException("not a key: value line");
+                key = t.substring(0, colon);
+                rest = t.substring(colon + 1);
+            }
+            while ((int) stack.peek()[0] >= indent) stack.pop();
+            @SuppressWarnings("unchecked") Map<String, Object> parent = (Map<String, Object>) stack.peek()[1];
+            String value = rest.strip();
+            if (value.isEmpty()) {
+                Map<String, Object> child = new LinkedHashMap<>();
+                parent.put(key, child);
+                stack.push(new Object[]{indent, child});
+            } else {
+                boolean quoted = value.length() > 1 && (value.startsWith("'") && value.endsWith("'") || value.startsWith("\"") && value.endsWith("\""));
+                parent.put(key, quoted ? value.substring(1, value.length() - 1) : value);
+            }
+        }
+        return root;
     }
 
     // ---------- Cargo ----------
