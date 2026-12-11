@@ -153,6 +153,33 @@ In the CI comment each ID links to its page on osv.dev. Packages that couldn't b
 warnings in the "not checked" list. Warnings never fail a run. If OSV.dev can't be reached, the report says
 `vulnerability check failed: …` and everything else carries on.
 
+### Lock files: the versions you have, and what your dependencies pull in
+When the build file has a lock file beside it, it is read too. Nothing to set up:
+
+| Build file | Lock file read |
+|---|---|
+| package.json | package-lock.json or npm-shrinkwrap.json (npm 7 or later) |
+| Cargo.toml | Cargo.lock, in the same folder or up to 3 above (workspaces) |
+| composer.json | composer.lock |
+| Gemfile | Gemfile.lock |
+| pubspec.yaml | pubspec.lock |
+| pyproject.toml | poetry.lock, for Poetry projects |
+| Pipfile | Pipfile.lock |
+
+- Each dependency is checked at the version the lock file holds (`1 known vulnerability in locked 2.88.0: GHSA-…`),
+  even when the build file says `^2.88.0`.
+- The packages your dependencies pull in are checked against OSV.dev too (not for upkeep: that would be hundreds of
+  repos). Only those your own dependencies lead to count; in a workspace lock, other projects' packages are left out.
+  The vulnerable ones get their own section, naming the dependency that brings each in:
+  ```
+  Vulnerable packages pulled in by your dependencies:
+    qs 6.5.6 (via request): 2 known vulnerabilities: GHSA-…, GHSA-…
+  ```
+  pubspec.lock and Pipfile.lock don't record who needs whom, so their lines say `(pulled in by a dependency)`.
+- yarn.lock, pnpm-lock.yaml and uv.lock aren't read yet: the summary says so and the build file's versions are used.
+  A lock file that can't be read gets a note the same way; it never stops a run.
+- Packages pulled in never fail a run, never count as "new" for `--fail-on new`, and aren't saved in the history.
+
 ## Claude's assessment (optional)
 For each **stale** repo, Claude Opus 5.5 (`claude-opus-5-5`) reads the facts the app collected and
 answers ABANDONED, FINISHED or SLOW-MOVING with two or three sentences of reasons. Active repos are not

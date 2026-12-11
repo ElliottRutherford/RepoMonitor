@@ -47,6 +47,7 @@ jobs:
           - { deps: .github/samples/dart/pubspec.yaml, expect: "dart-lang/http rrousselGit/provider felangel/bloc" }
           # lodash pinned to a version with known vulnerabilities, and request, deprecated by its author
           - { deps: .github/samples/warnings/package.json, expect: "lodash/lodash request/request", warn: "](https://osv.dev/vulnerability/GHSA- deprecated:" }
+          - { deps: .github/samples/lockfile/package.json, expect: "request/request", warn: "request)`: locked" }
     steps:
       - uses: actions/checkout@v7
       - id: health
