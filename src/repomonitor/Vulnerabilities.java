@@ -40,17 +40,29 @@ final class Vulnerabilities {
      */
     static Dependencies.Mapping annotate(String ecosystem, Dependencies.Mapping m,
                                          Map<Dependencies.Dependency, Dependencies.Resolution> facts, Vulnerabilities osv) {
+        return annotate(ecosystem, m, facts, null, osv);
+    }
+
+    /**
+     * As annotate(), and with a lock file: a direct dependency it lists is checked at its locked version (in place of
+     * the pinned one), and the packages the dependencies pull in are checked too; those with findings go in transitive.
+     */
+    static Dependencies.Mapping annotate(String ecosystem, Dependencies.Mapping m,
+                                         Map<Dependencies.Dependency, Dependencies.Resolution> facts, LockFiles.Lock lock,
+                                         Vulnerabilities osv) {
+        Map<String, String> lockedVersions = lock == null ? Map.of() : lock.direct();
         Map<Dependencies.Dependency, List<String>> warnings = new LinkedHashMap<>();
         List<Query> queries = new ArrayList<>();
         List<Dependencies.Dependency> asked = new ArrayList<>();
-        List<String> kinds = new ArrayList<>();   // "pinned" or "newest", per query
+        List<String> kinds = new ArrayList<>();   // "locked", "pinned" or "newest", per query
         facts.forEach((d, r) -> {
             if (r.deprecated() != null) warnings.computeIfAbsent(d, k -> new ArrayList<>()).add(r.deprecated());
-            String pinned = pinned(ecosystem, d.spec());
+            String locked = lockedVersions.get(d.name());
+            String pinned = locked != null ? locked : pinned(ecosystem, d.spec());
             if (pinned != null) {
                 queries.add(new Query(ecosystem, d.name(), pinned));
                 asked.add(d);
-                kinds.add("pinned");
+                kinds.add(locked != null ? "locked" : "pinned");
             }
             if (r.latest() != null && (pinned == null || !bare(pinned).equals(bare(r.latest())))) {
                 queries.add(new Query(ecosystem, d.name(), r.latest()));
@@ -58,22 +70,31 @@ final class Vulnerabilities {
                 kinds.add("newest");
             }
         });
+        int direct = queries.size();
+        List<LockFiles.Locked> pulledIn = lock == null ? List.of() : lock.transitive();
+        for (LockFiles.Locked p : pulledIn) queries.add(new Query(ecosystem, p.name(), p.version()));
+        List<Dependencies.Vulnerable> transitive = new ArrayList<>();
         String note = null;
         try {
             List<List<String>> ids = osv.ids(queries);
-            for (int i = 0; i < queries.size(); i++) {
+            for (int i = direct; i < queries.size(); i++) {
+                if (!ids.get(i).isEmpty()) transitive.add(new Dependencies.Vulnerable(pulledIn.get(i - direct), ids.get(i)));
+            }
+            transitive.sort(java.util.Comparator.comparingInt((Dependencies.Vulnerable t) -> -t.ids().size())
+                    .thenComparing(t -> t.pkg().name()));
+            for (int i = 0; i < direct; i++) {
                 List<String> found = ids.get(i);
                 if (found.isEmpty()) continue;
                 String version = queries.get(i).version();
-                String text = kinds.get(i).equals("pinned")
-                        ? found.size() + (found.size() == 1 ? " known vulnerability" : " known vulnerabilities") + " in pinned " + version
+                String text = !kinds.get(i).equals("newest")
+                        ? found.size() + (found.size() == 1 ? " known vulnerability" : " known vulnerabilities") + " in " + kinds.get(i) + " " + version
                         : found.size() + (found.size() == 1 ? " vulnerability" : " vulnerabilities") + " unfixed in the newest release " + version;
                 warnings.computeIfAbsent(asked.get(i), k -> new ArrayList<>()).add(text + ": " + String.join(", ", found));
             }
         } catch (IOException e) {
             note = "vulnerability check failed: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         }
-        return new Dependencies.Mapping(m.repos(), m.unmapped(), warnings, note);
+        return new Dependencies.Mapping(m.repos(), m.unmapped(), warnings, note, lock, transitive);
     }
 
     private static String bare(String version) {

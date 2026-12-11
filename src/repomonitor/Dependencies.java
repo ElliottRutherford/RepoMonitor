@@ -39,9 +39,15 @@ final class Dependencies {
      * vulnerabilities) and, when the vulnerability check could not be done, a note saying why (else null).
      */
     record Mapping(Map<String, List<Dependency>> repos, List<Unmapped> unmapped,
-                   Map<Dependency, List<String>> warnings, String vulnerabilityNote) {
+                   Map<Dependency, List<String>> warnings, String vulnerabilityNote,
+                   LockFiles.Lock lock, List<Vulnerable> transitive) {
         Mapping(Map<String, List<Dependency>> repos, List<Unmapped> unmapped) {
             this(repos, unmapped, Map.of(), null);
+        }
+
+        Mapping(Map<String, List<Dependency>> repos, List<Unmapped> unmapped,
+                Map<Dependency, List<String>> warnings, String vulnerabilityNote) {
+            this(repos, unmapped, warnings, vulnerabilityNote, null, List.of());
         }
 
         List<String> warnings(Dependency d) {
@@ -72,6 +78,9 @@ final class Dependencies {
             return deps.stream().allMatch(Dependency::dev) ? names + " (dev)" : names;
         }
     }
+
+    /** A package the dependencies pull in that has known vulnerabilities (ids), most first. */
+    record Vulnerable(LockFiles.Locked pkg, List<String> ids) {}
 
     /** Where one dependency lives: repo ("owner/name") or, if none, the reason. */
     /** A lookup's answer: the repo or why there's none, plus the newest version and any deprecation note (null if unknown). */
@@ -269,6 +278,6 @@ final class Dependencies {
         };
         Map<Dependency, Resolution> facts = new LinkedHashMap<>();
         Mapping m = map(p.deps(), p.unread(), resolve, progress, facts);
-        return Vulnerabilities.annotate(p.ecosystem(), m, facts, new Vulnerabilities());
+        return Vulnerabilities.annotate(p.ecosystem(), m, facts, p.lock(), new Vulnerabilities());
     }
 }

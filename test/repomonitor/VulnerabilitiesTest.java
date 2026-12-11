@@ -290,4 +290,67 @@ class VulnerabilitiesTest {
         pinned("pypi", "==2.0", "2.0");    // exact in Python, Maven, Composer and Ruby
         pinned("maven", "13.0", "13.0");
     }
+
+    private static LockFiles.Lock lock(Map<String, String> direct, LockFiles.Locked... transitive) {
+        return new LockFiles.Lock("package-lock.json", direct, List.of(transitive), null);
+    }
+
+    @Test
+    void lockedReplacesPinned() throws Exception {
+        Vulnerabilities v = osv(VulnerabilitiesTest::perQuery);
+        Dependencies.Dependency lodash = dep("lodash", "4.17.15");
+        Dependencies.Dependency ranged = dep("ranged", "^1.0.0");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = new LinkedHashMap<>();
+        facts.put(lodash, Dependencies.Resolution.repo("lodash/lodash").with("clean", null));
+        facts.put(ranged, Dependencies.Resolution.repo("o/ranged").with("clean", null));
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts,
+                lock(Map.of("lodash", "4.17.20", "ranged", "1.1.0")), v);
+        assertEquals(List.of("1 known vulnerability in locked 4.17.20: ID-lodash-4.17.20"), m.warnings(lodash));
+        assertEquals(List.of("1 known vulnerability in locked 1.1.0: ID-ranged-1.1.0"), m.warnings(ranged));
+        assertTrue(!bodies.get(0).contains("4.17.15"), bodies.get(0));
+    }
+
+    @Test
+    void lockedEqualsNewestOnce() throws Exception {
+        Vulnerabilities v = osv(VulnerabilitiesTest::perQuery);
+        Dependencies.Dependency d = dep("x", "^1.0.0");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = Map.of(d, Dependencies.Resolution.repo("o/x").with("1.2.0", null));
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts, lock(Map.of("x", "1.2.0")), v);
+        assertEquals(List.of("1 known vulnerability in locked 1.2.0: ID-x-1.2.0"), m.warnings(d));
+    }
+
+    @Test
+    void missingFromLockFallsBackToPinned() throws Exception {
+        Vulnerabilities v = osv(VulnerabilitiesTest::perQuery);
+        Dependencies.Dependency d = dep("x", "1.0.0");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = Map.of(d, Dependencies.Resolution.repo("o/x").with("clean", null));
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts, lock(Map.of()), v);
+        assertEquals(List.of("1 known vulnerability in pinned 1.0.0: ID-x-1.0.0"), m.warnings(d));
+    }
+
+    @Test
+    void transitiveFindingsSorted() throws Exception {
+        Vulnerabilities v = osv(b -> {
+            String r = perQuery(b);
+            return r.replace("{\"id\": \"ID-zeta-1.0.0\"}", "{\"id\": \"ID-zeta-1.0.0\"}, {\"id\": \"Z-2\"}");
+        });
+        LockFiles.Locked qs = new LockFiles.Locked("qs", "6.5.2", List.of("express"), false);
+        LockFiles.Locked zeta = new LockFiles.Locked("zeta", "1.0.0", List.of("a"), true);
+        LockFiles.Locked clean = new LockFiles.Locked("ok", "clean", List.of("a"), false);
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = new LinkedHashMap<>();
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts, lock(Map.of(), qs, clean, zeta), v);
+        assertEquals(List.of(new Dependencies.Vulnerable(zeta, List.of("ID-zeta-1.0.0", "Z-2")),
+                new Dependencies.Vulnerable(qs, List.of("ID-qs-6.5.2"))), m.transitive());
+        assertEquals("package-lock.json", m.lock().file());
+    }
+
+    @Test
+    void osvFailureNoTransitive() throws Exception {
+        Vulnerabilities v = osv(b -> "500");
+        LockFiles.Locked qs = new LockFiles.Locked("qs", "6.5.2", List.of("express"), false);
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = new LinkedHashMap<>();
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts, lock(Map.of(), qs), v);
+        assertEquals(List.of(), m.transitive());
+        assertEquals("vulnerability check failed: OSV.dev answered 500", m.vulnerabilityNote());
+    }
 }
