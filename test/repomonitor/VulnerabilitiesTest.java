@@ -351,6 +351,32 @@ class VulnerabilitiesTest {
         Map<Dependencies.Dependency, Dependencies.Resolution> facts = new LinkedHashMap<>();
         Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts, lock(Map.of(), qs), v);
         assertEquals(List.of(), m.transitive());
+        assertEquals("vulnerability check failed for the packages your dependencies pull in: OSV.dev answered 500", m.vulnerabilityNote());
+    }
+
+    @Test
+    void pulledInFailureKeepsDirect() throws Exception {
+        Vulnerabilities v = osv(b -> b.contains("\"qs\"") ? "500" : perQuery(b));
+        Dependencies.Dependency express = dep("express", "^4.18.0");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = new LinkedHashMap<>();
+        facts.put(express, Dependencies.Resolution.repo("expressjs/express").with("clean", null));
+        LockFiles.Locked qs = new LockFiles.Locked("qs", "6.5.2", List.of("express"), false);
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts, lock(Map.of("express", "4.18.2"), qs), v);
+        assertEquals(List.of("1 known vulnerability in locked 4.18.2: ID-express-4.18.2"), m.warnings(express));
+        assertEquals(List.of(), m.transitive());
+        assertEquals("vulnerability check failed for the packages your dependencies pull in: OSV.dev answered 500", m.vulnerabilityNote());
+    }
+
+    @Test
+    void directFailureAsToday() throws Exception {
+        Vulnerabilities v = osv(b -> "500");
+        Dependencies.Dependency express = dep("express", "^4.18.0");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = new LinkedHashMap<>();
+        facts.put(express, Dependencies.Resolution.repo("expressjs/express").with("clean", null));
+        LockFiles.Locked qs = new LockFiles.Locked("qs", "6.5.2", List.of("express"), false);
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts, lock(Map.of("express", "4.18.2"), qs), v);
+        assertEquals(List.of(), m.warnings(express));
+        assertEquals(List.of(), m.transitive());
         assertEquals("vulnerability check failed: OSV.dev answered 500", m.vulnerabilityNote());
     }
 }

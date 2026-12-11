@@ -76,12 +76,8 @@ final class Vulnerabilities {
         List<Dependencies.Vulnerable> transitive = new ArrayList<>();
         String note = null;
         try {
-            List<List<String>> ids = osv.ids(queries);
-            for (int i = direct; i < queries.size(); i++) {
-                if (!ids.get(i).isEmpty()) transitive.add(new Dependencies.Vulnerable(pulledIn.get(i - direct), ids.get(i)));
-            }
-            transitive.sort(java.util.Comparator.comparingInt((Dependencies.Vulnerable t) -> -t.ids().size())
-                    .thenComparing(t -> t.pkg().name()));
+            // direct dependencies first and on their own: a failure with the (much longer) pulled-in list mustn't lose them
+            List<List<String>> ids = osv.ids(queries.subList(0, direct));
             for (int i = 0; i < direct; i++) {
                 List<String> found = ids.get(i);
                 if (found.isEmpty()) continue;
@@ -92,9 +88,25 @@ final class Vulnerabilities {
                 warnings.computeIfAbsent(asked.get(i), k -> new ArrayList<>()).add(text + ": " + String.join(", ", found));
             }
         } catch (IOException e) {
-            note = "vulnerability check failed: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            note = "vulnerability check failed: " + why(e);
+        }
+        if (note == null && !pulledIn.isEmpty()) {
+            try {
+                List<List<String>> ids = osv.ids(queries.subList(direct, queries.size()));
+                for (int i = 0; i < ids.size(); i++) {
+                    if (!ids.get(i).isEmpty()) transitive.add(new Dependencies.Vulnerable(pulledIn.get(i), ids.get(i)));
+                }
+                transitive.sort(java.util.Comparator.comparingInt((Dependencies.Vulnerable t) -> -t.ids().size())
+                        .thenComparing(t -> t.pkg().name()));
+            } catch (IOException e) {
+                note = "vulnerability check failed for the packages your dependencies pull in: " + why(e);
+            }
         }
         return new Dependencies.Mapping(m.repos(), m.unmapped(), warnings, note, lock, transitive);
+    }
+
+    private static String why(IOException e) {
+        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
 
     private static String bare(String version) {
