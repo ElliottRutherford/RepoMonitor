@@ -122,6 +122,8 @@ final class LockFiles {
             return reader.read(text);
         } catch (RuntimeException e) {
             return Lock.problem(file, couldNot(file, why(e), manifest));
+        } catch (StackOverflowError e) {   // a recursive reader on absurdly deep nesting
+            return Lock.problem(file, couldNot(file, "it is nested too deeply", manifest));
         }
     }
 
@@ -582,6 +584,7 @@ final class LockFiles {
     private static final java.util.regex.Pattern GEM_DEP = java.util.regex.Pattern.compile("^ {6}(\\S+)( \\(.*\\))?$");
 
     static Lock gemfile(String text, List<Dependencies.Dependency> direct) {
+        if (text.lines().noneMatch(l -> l.strip().equals("DEPENDENCIES"))) throw new IllegalArgumentException("it ends early");
         Map<String, String> versions = new LinkedHashMap<>();   // gem to version ("" = from git or a path)
         Map<String, List<String>> deps = new LinkedHashMap<>();
         String section = "";

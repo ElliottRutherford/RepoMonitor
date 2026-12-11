@@ -461,4 +461,17 @@ class LockFilesTest {
         LockFiles.Lock lock = LockFiles.read("Cargo.lock", "Cargo.toml", t -> LockFiles.cargo(t, "app", List.of()), text);
         assertEquals("Cargo.lock couldn't be read (it ends in the middle of a value); versions from Cargo.toml", lock.note());
     }
+
+    @Test
+    void stackOverflowIsANote() {
+        LockFiles.Lock lock = LockFiles.read("package-lock.json", "package.json", t -> { throw new StackOverflowError(); }, "{}");
+        assertEquals("package-lock.json couldn't be read (it is nested too deeply); versions from package.json", lock.note());
+    }
+
+    @Test
+    void cutOffGemfileLockIsANote() {
+        String text = "GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (3.0.8)\n    rails (7.1.0)\n      rack (>= 2)\n";
+        LockFiles.Lock lock = LockFiles.read("Gemfile.lock", "Gemfile", t -> LockFiles.gemfile(t, List.of()), text);
+        assertEquals("Gemfile.lock couldn't be read (it ends early); versions from Gemfile", lock.note());
+    }
 }
