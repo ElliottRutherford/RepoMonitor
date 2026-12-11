@@ -18,6 +18,8 @@ import repomonitor.Dependencies.Unmapped;
 final class DartFiles {
 
     /** key: value, where the key holds no colon (a URL value may). */
+    static final String UNREADABLE = "not a pubspec entry this tool can read";
+
     private static final Pattern SECTION = Pattern.compile("(dev_)?dependencies\\s*:\\s*(.*)");
     private static final Pattern KEY = Pattern.compile("^(\"[^\"]*\"|'[^']*'|[^:\\s\"'][^:]*?)\\s*:(?:\\s+(.*))?$");
 
@@ -56,7 +58,10 @@ final class DartFiles {
                 int next = at + 1;
                 while (next < body.size() && body.get(next).indent() > entry.indent()) next++;
                 Matcher m = KEY.matcher(entry.text());
-                if (m.matches()) {
+                if (entry.text().startsWith("-")) {   // a list where pubspec wants name: version; pub rejects it too
+                    String name = unquote(entry.text().substring(1).split(":", 2)[0]);
+                    unread.add(new Unmapped(new Dependency(name, "", dev), UNREADABLE));
+                } else if (m.matches()) {
                     String value = m.group(2) == null ? "" : m.group(2).strip();
                     Object v = value.isEmpty() && next > at + 1 ? block(body.subList(at + 1, next))
                             : value.startsWith("{") ? flow(joined(value, body.subList(at + 1, next))) : unquote(value);
@@ -154,7 +159,7 @@ final class DartFiles {
         if (t.length() >= 2 && (t.startsWith("\"") && t.endsWith("\"") || t.startsWith("'") && t.endsWith("'"))) {
             return t.substring(1, t.length() - 1);
         }
-        return t;
+        return t.equals("null") || t.equals("~") ? "" : t;   // YAML's null: no version given
     }
 
     /** YAML comments start with # at the line start or after a space, outside quotes (so URL fragments stay). */

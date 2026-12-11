@@ -169,4 +169,19 @@ class DartFilesTest {
         assertEquals(List.of("a", "b"), names(p));
         assertEquals(List.of(), unread(p));
     }
+    @Test
+    void nullAndTildeMeanNoVersion() {
+        Dependencies.Parsed p = DartFiles.parse("dependencies:\n  a: null\n  b: ~\n  c: {version: null}\n");
+        assertEquals(List.of("a", "b", "c"), names(p));
+        assertEquals("", spec(p, "a"));
+        assertEquals("", spec(p, "b"));
+        assertEquals("", spec(p, "c"));
+    }
+
+    @Test
+    void listEntriesGoToUnread() {
+        Dependencies.Parsed p = DartFiles.parse("dependencies:\n  - http\n  - path: ^1.0.0\n");
+        assertEquals(List.of(), names(p));
+        assertEquals(List.of("http -> " + DartFiles.UNREADABLE, "path -> " + DartFiles.UNREADABLE), unread(p));
+    }
 }

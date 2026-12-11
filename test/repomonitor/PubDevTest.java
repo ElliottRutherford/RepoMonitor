@@ -112,4 +112,18 @@ class PubDevTest {
                 p.resolve(new Dependencies.Dependency("a", "https://github.com/o/a.git", false)));
         assertEquals(List.of(), requested);
     }
+    @Test
+    void answerWithoutLatest() throws Exception {
+        PubDev p = pub();
+        answers.put("/api/packages/odd", "{\"name\": \"odd\", \"versions\": []}");
+        assertEquals("no repository listed", resolve(p, "odd").reason());
+    }
+
+    @Test
+    void upperCaseNameIsLookedUpLowerCase() throws Exception {
+        PubDev p = pub();
+        pkg("http", "\"repository\": \"https://github.com/dart-lang/http\"");
+        assertEquals("dart-lang/http", resolve(p, "HTTP").repo());
+        assertEquals(List.of("/api/packages/http"), requested);
+    }
 }
