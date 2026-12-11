@@ -136,4 +136,37 @@ class DartFilesTest {
         assertEquals(List.of(), names(p));
         assertEquals(List.of(), unread(p));
     }
+    @Test
+    void inlineTopLevelSection() {
+        Dependencies.Parsed p = DartFiles.parse("dependencies: { http: ^1.0.0, a: {git: https://github.com/o/a} }\ndev_dependencies: {}\n");
+        assertEquals(List.of("http", "a"), names(p));
+        assertEquals("^1.0.0", spec(p, "http"));
+        assertEquals("https://github.com/o/a", spec(p, "a"));
+    }
+
+    @Test
+    void multiLineInlineEntry() {
+        Dependencies.Parsed p = DartFiles.parse("""
+                dependencies:
+                  a: {
+                      git: https://github.com/o/a,
+                      version: ^1.0.0 }
+                  b: ^2.0.0
+                """);
+        assertEquals(List.of("a", "b"), names(p));
+        assertEquals("https://github.com/o/a", spec(p, "a"));
+    }
+
+    @Test
+    void hostedWithoutUrlIsPubDev() {
+        Dependencies.Parsed p = DartFiles.parse("""
+                dependencies:
+                  a:
+                    hosted: a
+                    version: ^1.0.0
+                  b: {hosted: {name: b}, version: ^2.0.0}
+                """);
+        assertEquals(List.of("a", "b"), names(p));
+        assertEquals(List.of(), unread(p));
+    }
 }

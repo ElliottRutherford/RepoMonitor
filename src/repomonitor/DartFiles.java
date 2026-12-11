@@ -18,6 +18,7 @@ import repomonitor.Dependencies.Unmapped;
 final class DartFiles {
 
     /** key: value, where the key holds no colon (a URL value may). */
+    private static final Pattern SECTION = Pattern.compile("(dev_)?dependencies\\s*:\\s*(.*)");
     private static final Pattern KEY = Pattern.compile("^(\"[^\"]*\"|'[^']*'|[^:\\s\"'][^:]*?)\\s*:(?:\\s+(.*))?$");
 
     private DartFiles() {}
@@ -35,10 +36,19 @@ final class DartFiles {
         for (int i = 0; i < lines.size(); i++) {
             Line top = lines.get(i);
             if (top.indent() != 0) continue;
-            boolean dev = top.text().matches("dev_dependencies\\s*:");
-            if (!dev && !top.text().matches("dependencies\\s*:")) continue;
+            Matcher section = SECTION.matcher(top.text());
+            if (!section.matches()) continue;
+            boolean dev = section.group(1) != null;
             int end = i + 1;
             while (end < lines.size() && lines.get(end).indent() > 0) end++;
+            String inline = section.group(2).strip();
+            if (inline.startsWith("{")) {   // dependencies: { http: ^1.0.0 }, possibly over several lines
+                for (Map.Entry<String, Object> e : flow(joined(inline, lines.subList(i + 1, end))).entrySet()) {
+                    add(e.getKey(), e.getValue(), dev, deps, unread);
+                }
+                i = end - 1;
+                continue;
+            }
             List<Line> body = lines.subList(i + 1, end);
             int at = 0;
             while (at < body.size()) {   // each entry: a line at the section's first indent, then its deeper lines
@@ -49,7 +59,7 @@ final class DartFiles {
                 if (m.matches()) {
                     String value = m.group(2) == null ? "" : m.group(2).strip();
                     Object v = value.isEmpty() && next > at + 1 ? block(body.subList(at + 1, next))
-                            : value.startsWith("{") ? flow(value) : unquote(value);
+                            : value.startsWith("{") ? flow(joined(value, body.subList(at + 1, next))) : unquote(value);
                     add(unquote(m.group(1)), v, dev, deps, unread);
                 }
                 at = next;
@@ -73,7 +83,8 @@ final class DartFiles {
         } else if (m.containsKey("path")) {
             unread.add(new Unmapped(new Dependency(name, version, dev), NpmRegistry.NON_REGISTRY));
         } else if (m.containsKey("hosted")) {
-            String host = NpmRegistry.hostOf(urlOf(m.get("hosted")));
+            String url = urlOf(m.get("hosted"));   // hosted: <name> or {name: ...} without a url means the default server
+            String host = url.contains("://") ? NpmRegistry.hostOf(url) : "pub.dev";
             if (host.equalsIgnoreCase("pub.dev") || host.equalsIgnoreCase("pub.dartlang.org")) {
                 deps.add(new Dependency(name, version, dev));
             } else {
@@ -82,6 +93,14 @@ final class DartFiles {
         } else {
             deps.add(new Dependency(name, version, dev));
         }
+    }
+
+    /** An inline map's text, with its following deeper lines when it runs over several lines. */
+    private static String joined(String first, List<Line> rest) {
+        if (first.chars().filter(c -> c == '{').count() == first.chars().filter(c -> c == '}').count()) return first;
+        StringBuilder text = new StringBuilder(first);
+        for (Line l : rest) text.append(' ').append(l.text());
+        return text.toString();
     }
 
     private static String urlOf(Object v) {
@@ -100,7 +119,7 @@ final class DartFiles {
             if (m.matches()) {
                 String value = m.group(2) == null ? "" : m.group(2).strip();
                 map.put(unquote(m.group(1)), value.isEmpty() && next > at + 1 ? block(lines.subList(at + 1, next))
-                        : value.startsWith("{") ? flow(value) : unquote(value));
+                        : value.startsWith("{") ? flow(joined(value, lines.subList(at + 1, next))) : unquote(value));
             }
             at = next;
         }
