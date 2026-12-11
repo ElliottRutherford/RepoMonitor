@@ -55,6 +55,16 @@ final class Dependencies {
         }
 
         /** The warnings of a repo's packages: "w; w", or "name: w; w | name: w" when the repo has several packages. */
+        /** One entry per warning of the repo's dependencies, "name: " first when the repo has several. */
+        List<String> warningLines(String repo) {
+            List<Dependency> deps = repos.getOrDefault(repo, List.of());
+            List<String> lines = new ArrayList<>();
+            for (Dependency d : deps) {
+                for (String w : warnings(d)) lines.add(deps.size() > 1 ? d.name() + ": " + w : w);
+            }
+            return lines;
+        }
+
         String warningsFor(String repo) {
             List<Dependency> deps = repos.getOrDefault(repo, List.of());
             List<String> parts = new ArrayList<>();
@@ -80,6 +90,11 @@ final class Dependencies {
     }
 
     /** A package the dependencies pull in that has known vulnerabilities (ids), most first. */
+    /** warningsFor() text stored in history, back as lines: split only between dependencies, never inside a warning. */
+    static List<String> warningLines(String joined) {
+        return joined.isEmpty() ? List.of() : List.of(joined.split(" \\| "));
+    }
+
     record Vulnerable(LockFiles.Locked pkg, List<String> ids) {}
 
     /** Where one dependency lives: repo ("owner/name") or, if none, the reason. */

@@ -379,4 +379,25 @@ class VulnerabilitiesTest {
         assertEquals(List.of(), m.transitive());
         assertEquals("vulnerability check failed: OSV.dev answered 500", m.vulnerabilityNote());
     }
+
+    @Test
+    void warningLinesOnePerWarning() {
+        Dependencies.Dependency core = dep("@babel/core", "^7");
+        Dependencies.Dependency parser = dep("@babel/parser", "^7");
+        Map<String, List<Dependencies.Dependency>> repos = new LinkedHashMap<>();
+        repos.put("babel/babel", List.of(core, parser));
+        repos.put("o/quiet", List.of(dep("quiet", "1")));
+        Dependencies.Mapping m = new Dependencies.Mapping(repos, List.of(),
+                Map.of(core, List.of("deprecated: use x; or y", "1 vulnerability unfixed in the newest release 7.1.0: A-1"),
+                        parser, List.of("deprecated: y")), null);
+        assertEquals(List.of("@babel/core: deprecated: use x; or y", "@babel/core: 1 vulnerability unfixed in the newest release 7.1.0: A-1",
+                "@babel/parser: deprecated: y"), m.warningLines("babel/babel"));
+        assertEquals(List.of(), m.warningLines("o/quiet"));
+    }
+
+    @Test
+    void warningLinesFromStoredText() {
+        assertEquals(List.of("a: deprecated: use x; or y", "b: z"), Dependencies.warningLines("a: deprecated: use x; or y | b: z"));
+        assertEquals(List.of(), Dependencies.warningLines(""));
+    }
 }

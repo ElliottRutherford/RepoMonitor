@@ -89,6 +89,7 @@ public class App extends Application {
         final SimpleStringProperty fork = new SimpleStringProperty("");       // best active fork, "" if none
         final SimpleStringProperty pkg = new SimpleStringProperty("");        // dependencies from Load dependencies, "" if none
         final SimpleStringProperty warnings = new SimpleStringProperty("");   // their deprecation/vulnerability warnings
+        List<String> warningLines = List.of();                                  // the same, one per line for the detail panel
         String forkNote = "";
         final SimpleStringProperty detail = new SimpleStringProperty("");
 
@@ -97,6 +98,7 @@ public class App extends Application {
             this.checkedAt = checkedAt;
             repo.set(e.repo());
             warnings.set(e.warnings());   // not in update(): a live result has none, they come from the mapping
+            warningLines = Dependencies.warningLines(e.warnings());
             update(e);
         }
 
@@ -637,7 +639,7 @@ public class App extends Application {
         boolean warned = has && !row.warnings.get().isEmpty();
         detailWarnings.setVisible(warned);
         detailWarnings.setManaged(warned);
-        if (warned) detailWarnings.setText("⚠ " + row.warnings.get().replace(" | ", "\n⚠ ").replace("; ", "\n⚠ "));
+        if (warned) detailWarnings.setText("⚠ " + String.join("\n⚠ ", row.warningLines));
         if (!has) {
             detailTitle.setText(rows.isEmpty() ? "No results yet" : "Select a repository");
             detailSource.setText("Click a row in the table to see why it is stale or active, its history, "
@@ -1053,6 +1055,7 @@ public class App extends Application {
         if (npm != null) {
             r.pkg.set(npm.label(result.repo()));
             r.warnings.set(npm.warningsFor(result.repo()));
+            r.warningLines = npm.warningLines(result.repo());
         }
         r.change.set(History.change(History.entryOf(result), earlier).label);
         byRepo.put(result.repo(), r);
