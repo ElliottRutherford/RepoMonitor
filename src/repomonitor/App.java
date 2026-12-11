@@ -892,7 +892,8 @@ public class App extends Application {
         int mapped = m.packageCount() - m.unmapped().size();
         String summary = mapped + " of " + m.packageCount() + " " + Dependencies.noun(eco, m.packageCount()) + " map to "
                 + m.repos().size() + " GitHub repos.";
-        if (m.unmapped().isEmpty()) {
+        boolean lockNote = m.lock() != null && m.lock().note() != null;
+        if (m.unmapped().isEmpty() && !lockNote && m.transitive().isEmpty()) {
             status.setText(m.packageCount() + " " + Dependencies.noun(eco, m.packageCount()) + " map to "
                     + m.repos().size() + " GitHub repos.");
             return;
@@ -905,11 +906,16 @@ public class App extends Application {
             if (!m.warnings(u.dependency()).isEmpty()) sb.append("  (").append(String.join("; ", m.warnings(u.dependency()))).append(')');
             sb.append('\n');
         }
+        if (lockNote) sb.append('\n').append(m.lock().note()).append('\n');
         if (m.vulnerabilityNote() != null) sb.append('\n').append(m.vulnerabilityNote()).append('\n');
+        if (!m.transitive().isEmpty()) {
+            sb.append('\n').append(Main.TRANSITIVE_TITLE).append(":\n");
+            for (String line : Main.transitiveLines(m)) sb.append(line).append('\n');
+        }
         Alert alert = new Alert(Alert.AlertType.INFORMATION, sb.toString().strip());
         alert.initOwner(stage);
         alert.setTitle(eco + " " + Dependencies.noun(eco, 2));
-        alert.setHeaderText(summary.substring(0, summary.length() - 1) + ". Not mapped:");
+        alert.setHeaderText(m.unmapped().isEmpty() ? summary : summary.substring(0, summary.length() - 1) + ". Not mapped:");
         alert.getDialogPane().getStylesheets().add(Theme.stylesheet());
         alert.showAndWait();
     }

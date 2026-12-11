@@ -303,4 +303,76 @@ class MainTest {
         String md = Main.markdown("package.json", report, 6, m, null);
         assertTrue(md.contains("| `deprecated: use @babel/core, see #12 and ![x](http://t/x) 'now' \\| <b>` |"), md);
     }
+
+    static LockFiles.Locked pulled(String name, String version, boolean dev, String... via) {
+        return new LockFiles.Locked(name, version, List.of(via), dev);
+    }
+
+    static Dependencies.Mapping locked(LockFiles.Lock lock, List<Dependencies.Vulnerable> found) {
+        return new Dependencies.Mapping(Map.of("expressjs/express", List.of(dep("express", false))), List.of(), Map.of(), null, lock, found);
+    }
+
+    static final LockFiles.Lock NPM_LOCK = new LockFiles.Lock("package-lock.json", Map.of("express", "4.18.2"),
+            List.of(pulled("qs", "6.5.2", false, "express"), pulled("ok", "1.0.0", false, "express")), null);
+
+    @Test
+    void summaryNamesLockFile() {
+        assertEquals("npm: 1 package, 1 mapped to 1 repo (versions from package-lock.json, 2 more packages in it).\n",
+                Main.depsSummary("npm", locked(NPM_LOCK, List.of())));
+    }
+
+    @Test
+    void summaryShowsLockNote() {
+        LockFiles.Lock bad = LockFiles.Lock.problem("package-lock.json", "package-lock.json couldn't be read (Unexpected end of input); versions from package.json");
+        assertEquals("npm: 1 package, 1 mapped to 1 repo.\n"
+                + "package-lock.json couldn't be read (Unexpected end of input); versions from package.json\n",
+                Main.depsSummary("npm", locked(bad, List.of())));
+    }
+
+    @Test
+    void transitiveLinesFormat() {
+        Dependencies.Mapping m = locked(NPM_LOCK, List.of(
+                new Dependencies.Vulnerable(pulled("qs", "6.5.2", false, "express"), List.of("GHSA-1", "GHSA-2")),
+                new Dependencies.Vulnerable(pulled("minimist", "0.0.8", true, "a", "b", "c", "d"), List.of("GHSA-3")),
+                new Dependencies.Vulnerable(pulled("async", "2.6.0", false), List.of("GHSA-4"))));
+        assertEquals(List.of("qs 6.5.2 (via express): 2 known vulnerabilities: GHSA-1, GHSA-2",
+                "minimist 0.0.8 (via a, b, c and 1 more) (dev): 1 known vulnerability: GHSA-3",
+                "async 2.6.0 (pulled in by a dependency): 1 known vulnerability: GHSA-4"), Main.transitiveLines(m));
+        assertEquals(List.of("No known vulnerabilities in the 2 packages your dependencies pull in."),
+                Main.transitiveLines(locked(NPM_LOCK, List.of())));
+        assertEquals(List.of(), Main.transitiveLines(locked(null, List.of())));
+    }
+
+    @Test
+    void markdownTransitiveSectionCappedAt50() {
+        List<Dependencies.Vulnerable> found = new java.util.ArrayList<>();
+        for (int i = 0; i < 53; i++) found.add(new Dependencies.Vulnerable(pulled("@s/p" + i, "1.0.0", false, "express"), List.of("GHSA-x" + i)));
+        Checker.Report report = new Checker.Report(List.of(checked("expressjs/express", 10, null)), 0, null);
+        String md = Main.markdown("package.json", report, 6, locked(NPM_LOCK, found), null);
+        assertTrue(md.contains("\n### Vulnerable packages pulled in by your dependencies\n\n"
+                + "- `@s/p0 1.0.0 (via express)`: 1 known vulnerability: [GHSA-x0](https://osv.dev/vulnerability/GHSA-x0)\n"), md);
+        assertTrue(md.contains("`@s/p49 1.0.0"), md);
+        assertFalse(md.contains("`@s/p50 1.0.0"), md);
+        assertTrue(md.contains("- and 3 more\n"), md);
+    }
+
+    @Test
+    void markdownNoTransitiveFindings() {
+        Checker.Report report = new Checker.Report(List.of(checked("expressjs/express", 10, null)), 0, null);
+        String md = Main.markdown("package.json", report, 6, locked(NPM_LOCK, List.of()), null);
+        assertTrue(md.contains("\nNo known vulnerabilities in the 2 packages your dependencies pull in.\n"), md);
+        assertFalse(md.contains("### Vulnerable packages"), md);
+    }
+
+    @Test
+    void markdownLockedLinksAndLockNote() {
+        Dependencies.Dependency express = dep("express", false);
+        LockFiles.Lock bad = LockFiles.Lock.problem("package-lock.json", "package-lock.json is lockfileVersion 1, which isn't read; npm 7 or later writes a newer one");
+        Dependencies.Mapping m = new Dependencies.Mapping(Map.of("expressjs/express", List.of(express)), List.of(),
+                Map.of(express, List.of("1 known vulnerability in locked 4.18.2: GHSA-9")), null, bad, List.of());
+        Checker.Report report = new Checker.Report(List.of(checked("expressjs/express", 10, null)), 0, null);
+        String md = Main.markdown("package.json", report, 6, m, null);
+        assertTrue(md.contains("1 known vulnerability in locked 4.18.2: [GHSA-9](https://osv.dev/vulnerability/GHSA-9)"), md);
+        assertTrue(md.contains("package-lock.json is lockfileVersion 1, which isn't read; npm 7 or later writes a newer one.\n"), md);
+    }
 }

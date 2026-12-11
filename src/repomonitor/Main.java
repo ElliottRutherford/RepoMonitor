@@ -286,7 +286,14 @@ public class Main {
         int repos = m.repos().size();
         StringBuilder sb = new StringBuilder(ecosystem + ": " + total + " " + Dependencies.noun(ecosystem, total) + ", "
                 + mapped + " mapped to " + repos + (repos == 1 ? " repo" : " repos"));
-        String note = m.vulnerabilityNote() == null ? "" : m.vulnerabilityNote() + "\n";
+        LockFiles.Lock lock = m.lock();
+        if (lock != null && lock.note() == null) {
+            int more = lock.transitive().size();
+            sb.append(" (versions from ").append(lock.file()).append(", ").append(more)
+              .append(more == 1 ? " more package in it)" : " more packages in it)");
+        }
+        String note = (lock != null && lock.note() != null ? lock.note() + "\n" : "")
+                + (m.vulnerabilityNote() == null ? "" : m.vulnerabilityNote() + "\n");
         if (m.unmapped().isEmpty()) return sb.append(".\n").append(note).toString();
         sb.append(", ").append(m.unmapped().size()).append(" not mapped:\n");
         for (Dependencies.Unmapped u : m.unmapped()) {
@@ -296,6 +303,33 @@ public class Main {
                     .append(warnings.isEmpty() ? "" : "  (" + String.join("; ", warnings) + ")").append('\n');
         }
         return sb.append(note).toString();
+    }
+
+    static final String TRANSITIVE_TITLE = "Vulnerable packages pulled in by your dependencies";
+
+    /**
+     * One line per vulnerable package the dependencies pull in; or the one "No known vulnerabilities ..." line; or
+     * nothing when no lock file was read or the check failed.
+     */
+    static List<String> transitiveLines(Dependencies.Mapping m) {
+        LockFiles.Lock lock = m.lock();
+        if (lock == null || lock.note() != null || m.vulnerabilityNote() != null || lock.transitive().isEmpty()) return List.of();
+        if (m.transitive().isEmpty()) {
+            return List.of("No known vulnerabilities in the " + lock.transitive().size() + " packages your dependencies pull in.");
+        }
+        return m.transitive().stream().map(v -> pulledIn(v.pkg()) + ": " + count(v.ids()) + ": " + String.join(", ", v.ids())).toList();
+    }
+
+    /** "qs 6.5.2 (via express)", "x 1.0 (via a, b, c and 2 more) (dev)" or "x 1.0 (pulled in by a dependency)". */
+    private static String pulledIn(LockFiles.Locked p) {
+        List<String> via = p.via();
+        String who = via.isEmpty() ? "pulled in by a dependency"
+                : "via " + String.join(", ", via.subList(0, Math.min(3, via.size()))) + (via.size() > 3 ? " and " + (via.size() - 3) + " more" : "");
+        return p.name() + " " + p.version() + " (" + who + ")" + (p.dev() ? " (dev)" : "");
+    }
+
+    private static String count(List<String> ids) {
+        return ids.size() + (ids.size() == 1 ? " known vulnerability" : " known vulnerabilities");
     }
 
     /** "        warning: ..." for a repo whose packages have warnings, "" otherwise. */
@@ -360,6 +394,7 @@ public class Main {
                     .append(" could not be looked up** (registry error, listed below), so ")
                     .append(lookupErrors == 1 ? "its repo was" : "their repos were").append(" not checked.\n\n");
         }
+        if (m.lock() != null && m.lock().note() != null) md.append(cell(m.lock().note())).append(".\n\n");
         if (m.vulnerabilityNote() != null) {
             md.append(Character.toUpperCase(m.vulnerabilityNote().charAt(0))).append(cell(m.vulnerabilityNote().substring(1)))
                     .append(".\n\n");
@@ -412,6 +447,18 @@ public class Main {
                 md.append("\nClaude was skipped after the first failure: ").append(cell(report.claudeProblem())).append(".\n");
             }
         }
+        if (!m.transitive().isEmpty() && !transitiveLines(m).isEmpty()) {
+            md.append("\n### ").append(TRANSITIVE_TITLE).append("\n\n");
+            int shown = Math.min(50, m.transitive().size());
+            for (Dependencies.Vulnerable v : m.transitive().subList(0, shown)) {
+                // in a code span: a scoped name such as @babel/core must not mention anyone
+                md.append("- `").append(pulledIn(v.pkg()).replace('`', '\'')).append("`: ").append(count(v.ids())).append(": ")
+                  .append(String.join(", ", v.ids().stream().map(Main::osvLink).toList())).append('\n');
+            }
+            if (m.transitive().size() > shown) md.append("- and ").append(m.transitive().size() - shown).append(" more\n");
+        } else {
+            for (String line : transitiveLines(m)) md.append('\n').append(line).append('\n');
+        }
         if (!m.unmapped().isEmpty()) {
             int n = m.unmapped().size();
             md.append("\n<details><summary>").append(n).append(n == 1 ? " dependency" : " dependencies")
@@ -432,7 +479,7 @@ public class Main {
     }
 
     private static final java.util.regex.Pattern VULNERABILITIES = java.util.regex.Pattern.compile(
-            "(\\d+ (?:known )?vulnerabilit(?:y|ies) (?:in pinned|unfixed in the newest release) \\S+: )(.+)");
+            "(\\d+ (?:known )?vulnerabilit(?:y|ies) (?:in pinned|in locked|unfixed in the newest release) \\S+: )(.+)");
 
     /** The warnings of a repo's packages for a table cell, one per line, each named when the repo has several. */
     private static String mdWarnings(Dependencies.Mapping m, List<Dependencies.Dependency> deps) {
@@ -448,12 +495,12 @@ public class Main {
         java.util.regex.Matcher v = VULNERABILITIES.matcher(warning);
         // registry text in a code span: an @name, #123 or image link in it must not ping, link or load anything
         if (!v.matches()) return "`" + warning.replace('`', '\'').replace("|", "\\|").replaceAll("\\s*\\R\\s*", " ").strip() + "`";
-        List<String> links = new ArrayList<>();
-        for (String id : v.group(2).split(", ")) {
-            String safe = id.replaceAll("[^A-Za-z0-9._:-]", "");
-            links.add("[" + safe + "](https://osv.dev/vulnerability/" + safe + ")");
-        }
-        return cell(v.group(1)) + " " + String.join(", ", links);
+        return cell(v.group(1)) + " " + String.join(", ", java.util.Arrays.stream(v.group(2).split(", ")).map(Main::osvLink).toList());
+    }
+
+    private static String osvLink(String id) {
+        String safe = id.replaceAll("[^A-Za-z0-9._:-]", "");
+        return "[" + safe + "](https://osv.dev/vulnerability/" + safe + ")";
     }
 
     /** "### What changed since the last run": newly stale, new errors, recovered, each with its dependencies. */
@@ -533,6 +580,12 @@ public class Main {
             System.out.printf("%s  %-" + width + "s  %s%s%s%n", label, r.repo(), rest, mark, packages(npm, r.repo()));
             String warning = warningLine(npm, r.repo());
             if (!warning.isEmpty()) System.out.println(warning);
+        }
+        List<String> pulled = npm == null ? List.of() : transitiveLines(npm);
+        if (!pulled.isEmpty()) {
+            System.out.println();
+            if (!npm.transitive().isEmpty()) System.out.println(TRANSITIVE_TITLE + ":");
+            for (String line : pulled) System.out.println(npm.transitive().isEmpty() ? line : "  " + line);
         }
 
         for (Checker.Result r : results) {
