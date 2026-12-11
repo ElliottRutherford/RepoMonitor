@@ -83,17 +83,28 @@ final class LockFiles {
         }
     }
 
-    private interface Reader {
+    interface Reader {
         Lock read(String text);
     }
 
     private static Lock read(Path lock, String manifest, Reader reader) throws IOException {
         String file = lock.getFileName().toString();
+        String text;
         try {
-            Lock l = reader.read(Files.readString(lock, StandardCharsets.UTF_8).replaceFirst("^﻿", ""));
-            return l;
+            text = Files.readString(lock, StandardCharsets.UTF_8).replaceFirst("^\uFEFF", "");
         } catch (MalformedInputException e) {
             return Lock.problem(file, couldNot(file, "it isn't UTF-8 text", manifest));
+        } catch (IOException e) {   // locked while npm writes it, no permission: the run carries on without it
+            String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            return Lock.problem(file, couldNot(file, why.replace("error: ", "").replaceAll("[.\\s]+$", ""), manifest));
+        }
+        return read(file, manifest, reader, text);
+    }
+
+    /** reader's lock, or a note when the text can't be read. */
+    static Lock read(String file, String manifest, Reader reader, String text) {
+        try {
+            return reader.read(text);
         } catch (RuntimeException e) {
             return Lock.problem(file, couldNot(file, why(e), manifest));
         }
@@ -155,14 +166,21 @@ final class LockFiles {
                     }
                 }
             }
-            nodes.put(key, new Node(key.substring(key.lastIndexOf("node_modules/") + "node_modules/".length()),
-                    Json.str(v, "version"), deps));
+            String folder = key.substring(key.lastIndexOf("node_modules/") + "node_modules/".length());
+            String real = Json.str(v, "name");   // set for an alias such as "string-width-cjs": "npm:string-width@4"
+            nodes.put(key, new Node(real.isEmpty() ? folder : real, Json.str(v, "version"), deps));
         });
         Map<String, String> ids = new LinkedHashMap<>();
         for (Dependencies.Dependency d : direct) {
             if (nodes.containsKey("node_modules/" + d.name())) ids.put(d.name(), "node_modules/" + d.name());
         }
-        return withDirect(file, nodes, direct, ids);
+        Lock lock = withDirect(file, nodes, direct, ids);
+        Map<String, String> versions = new LinkedHashMap<>(lock.direct());
+        // an alias's version belongs to another package: checking it under the alias's name would name a version not installed
+        ids.forEach((name, id) -> {
+            if (!nodes.get(id).name().equals(name)) versions.remove(name);
+        });
+        return new Lock(file, versions, lock.transitive(), null);
     }
 
     /** Node's lookup: the nearest node_modules folder above the package that has the dependency. */
@@ -282,6 +300,7 @@ final class LockFiles {
                 current.put(key, value.startsWith("[") || value.startsWith("{") || strings.isEmpty() ? value : strings.get(0));
             }
         }
+        if (pending != null) throw new IllegalArgumentException("it ends in the middle of a value");
         return out;
     }
 
@@ -490,15 +509,20 @@ final class LockFiles {
                 for (String next : n.deps()) {
                     if (!nodes.containsKey(next) || !seen.add(next)) continue;
                     queue.add(next);
-                    if (directNodes.contains(next) || nodes.get(next).version().isEmpty()) continue;
-                    List<String> names = via.computeIfAbsent(next, k -> new ArrayList<>());
+                    Node found = nodes.get(next);
+                    if (directNodes.contains(next) || found.version().isEmpty()) continue;
+                    String key = found.name() + "@" + found.version();   // npm can hold the same version in several folders
+                    List<String> names = via.computeIfAbsent(key, k -> new ArrayList<>());
                     if (!names.contains(d.name())) names.add(d.name());
-                    dev.merge(next, d.dev(), Boolean::logicalAnd);
+                    dev.merge(key, d.dev(), Boolean::logicalAnd);
                 }
             }
         }
         List<Locked> out = new ArrayList<>();
-        via.forEach((id, names) -> out.add(new Locked(nodes.get(id).name(), nodes.get(id).version(), List.copyOf(names), dev.get(id))));
+        via.forEach((key, names) -> {
+            int at = key.lastIndexOf('@');
+            out.add(new Locked(key.substring(0, at), key.substring(at + 1), List.copyOf(names), dev.get(key)));
+        });
         return out;
     }
 }

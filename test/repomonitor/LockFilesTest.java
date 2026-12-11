@@ -414,4 +414,49 @@ class LockFilesTest {
         Files.writeString(dir.resolve("Pipfile.lock"), "{\"default\": {\"requests\": {\"version\": \"==2.31.0\"}}, \"develop\": {}}");
         assertEquals(Map.of("requests", "2.31.0"), Dependencies.read(dir.resolve("Pipfile")).lock().direct());
     }
+
+    @Test
+    void npmSameVersionTwiceListedOnce() {
+        String text = """
+                {"lockfileVersion": 3, "packages": {"": {},
+                  "node_modules/a": {"version": "1.0.0", "dependencies": {"semver": "5"}},
+                  "node_modules/b": {"version": "1.0.0", "dependencies": {"semver": "5"}},
+                  "node_modules/a/node_modules/semver": {"version": "5.7.1"},
+                  "node_modules/b/node_modules/semver": {"version": "5.7.1"}}}""";
+        LockFiles.Lock lock = LockFiles.npm(text, List.of(dep("a", "1", false), dep("b", "1", true)));
+        assertEquals(List.of(locked("semver", "5.7.1", List.of("a", "b"), false)), lock.transitive());
+    }
+
+    @Test
+    void npmAliasUsesRealName() {
+        String text = """
+                {"lockfileVersion": 3, "packages": {"": {},
+                  "node_modules/react-17": {"name": "react", "version": "17.0.2", "dependencies": {"sw": "1"}},
+                  "node_modules/sw": {"name": "minimist", "version": "1.2.0"}}}""";
+        LockFiles.Lock lock = LockFiles.npm(text, List.of(dep("react-17", "npm:react@17", false)));
+        assertEquals(Map.of(), lock.direct());   // an alias isn't the package its name says: no locked version under that name
+        assertEquals(List.of(locked("minimist", "1.2.0", List.of("react-17"), false)), lock.transitive());
+    }
+
+    @Test
+    void unopenableLockIsANote(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("package.json"), "{\"dependencies\": {\"express\": \"^4.18.0\"}}");
+        Files.writeString(dir.resolve("package-lock.json"), EXPRESS);
+        // a byte-range lock: on Windows, reading the file then fails, as while npm is writing it
+        try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(dir.resolve("package-lock.json"),
+                java.nio.file.StandardOpenOption.WRITE); java.nio.channels.FileLock held = ch.lock()) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name").startsWith("Windows"), "locks are advisory here");
+            Dependencies.Parsed p = Dependencies.read(dir.resolve("package.json"));
+            assertEquals(1, p.deps().size());
+            assertTrue(p.lock().note().startsWith("package-lock.json couldn't be read ("), p.lock().note());
+            assertTrue(p.lock().note().endsWith("); versions from package.json"), p.lock().note());
+        }
+    }
+
+    @Test
+    void cutOffTomlIsANote() {
+        String text = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"aho";
+        LockFiles.Lock lock = LockFiles.read("Cargo.lock", "Cargo.toml", t -> LockFiles.cargo(t, "app", List.of()), text);
+        assertEquals("Cargo.lock couldn't be read (it ends in the middle of a value); versions from Cargo.toml", lock.note());
+    }
 }
