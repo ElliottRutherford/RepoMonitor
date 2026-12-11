@@ -643,6 +643,66 @@ final class LockFiles {
         return withDirect("poetry.lock", nodes, direct, ids);
     }
 
+    private static final java.util.regex.Pattern UV_NAME = java.util.regex.Pattern.compile("\\bname\\s*=\\s*\"([^\"]+)\"");
+    private static final java.util.regex.Pattern UV_VERSION = java.util.regex.Pattern.compile("\\bversion\\s*=\\s*\"([^\"]+)\"");
+
+    static Lock uv(String text, List<Dependencies.Dependency> direct) {
+        List<Map<String, String>> packages = tables(text, "package");
+        if (packages.isEmpty()) return Lock.problem("uv.lock", couldNot("uv.lock", "it has no [[package]] entries", "pyproject.toml"));
+        Map<String, List<String>> byName = new LinkedHashMap<>();   // normalized name to its ids ("name version")
+        for (Map<String, String> p : packages) {
+            String n = PythonFiles.normalize(p.getOrDefault("name", ""));
+            byName.computeIfAbsent(n, k -> new ArrayList<>()).add(n + " " + p.getOrDefault("version", ""));
+        }
+        Map<String, Node> nodes = new LinkedHashMap<>();
+        List<String> rootEdges = null;
+        for (Map<String, String> p : packages) {
+            String n = p.getOrDefault("name", "");
+            if (n.isEmpty()) continue;
+            List<String> deps = new ArrayList<>();
+            p.forEach((k, v) -> {
+                if (k.equals("dependencies") || k.startsWith("optional-dependencies.") || k.startsWith("dev-dependencies.")) {
+                    deps.addAll(uvEdges(v, byName));
+                }
+            });
+            String source = p.getOrDefault("source", "");
+            if (source.matches(".*\\b(editable|virtual)\\s*=\\s*\"\\.\".*")) rootEdges = deps;   // the project itself
+            nodes.put(PythonFiles.normalize(n) + " " + p.getOrDefault("version", ""),
+                    new Node(n, source.contains("registry") ? p.getOrDefault("version", "") : "", deps));
+        }
+        Map<String, String> ids = new LinkedHashMap<>();
+        for (Dependencies.Dependency d : direct) {
+            String key = PythonFiles.normalize(d.name());
+            String id = null;
+            if (rootEdges != null) {
+                for (String e : rootEdges) if (e.startsWith(key + " ")) id = e;
+            }
+            if (id == null && byName.getOrDefault(key, List.of()).size() == 1) id = byName.get(key).get(0);
+            if (id != null && nodes.containsKey(id)) ids.put(d.name(), id);
+        }
+        return withDirect("uv.lock", nodes, direct, ids);
+    }
+
+    /** The ids a list of inline tables such as [{ name = "x" }, { name = "y", version = "1.0" }] points at. */
+    private static List<String> uvEdges(String value, Map<String, List<String>> byName) {
+        List<String> out = new ArrayList<>();
+        java.util.regex.Matcher m = UV_NAME.matcher(value);
+        List<int[]> spans = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        while (m.find()) {
+            spans.add(new int[]{m.end(), value.length()});
+            names.add(PythonFiles.normalize(m.group(1)));
+            if (spans.size() > 1) spans.get(spans.size() - 2)[1] = m.start();
+        }
+        for (int i = 0; i < names.size(); i++) {
+            java.util.regex.Matcher v = UV_VERSION.matcher(value.substring(spans.get(i)[0], spans.get(i)[1]));
+            List<String> known = byName.getOrDefault(names.get(i), List.of());
+            if (v.find()) out.add(names.get(i) + " " + v.group(1));
+            else if (!known.isEmpty()) out.add(known.get(0));
+        }
+        return out;
+    }
+
     static Lock pipfile(String text, List<Dependencies.Dependency> direct) {
         Object root;
         try {

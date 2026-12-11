@@ -321,4 +321,124 @@ class MoreLockFilesTest {
         LockFiles.Lock lock = LockFiles.read("yarn.lock", "package.json", t -> LockFiles.yarn(t, List.of()), "<<<<<<< HEAD\nexpress@^4:\n");
         assertTrue(lock.note().startsWith("yarn.lock couldn't be read ("), lock.note());
     }
+
+    static final String UV = """
+            version = 1
+            requires-python = ">=3.12"
+
+            [[package]]
+            name = "anyio"
+            version = "4.6.0"
+            source = { registry = "https://pypi.org/simple" }
+            dependencies = [
+                { name = "idna" },
+                { name = "sniffio" },
+            ]
+            sdist = { url = "https://files.pythonhosted.org/x.tar.gz", hash = "sha256:x", size = 1 }
+            wheels = [
+                { url = "https://files.pythonhosted.org/x.whl", hash = "sha256:x", size = 1 },
+            ]
+
+            [[package]]
+            name = "idna"
+            version = "3.10"
+            source = { registry = "https://pypi.org/simple" }
+
+            [[package]]
+            name = "mine"
+            version = "0.1.0"
+            source = { git = "https://github.com/o/mine?rev=abc#abc" }
+            dependencies = [
+                { name = "six" },
+            ]
+
+            [[package]]
+            name = "myproj"
+            version = "0.1.0"
+            source = { editable = "." }
+            dependencies = [
+                { name = "anyio" },
+                { name = "mine" },
+                { name = "numpy", version = "2.1.0", source = { registry = "https://pypi.org/simple" } },
+            ]
+
+            [package.optional-dependencies]
+            plot = [
+                { name = "pillow" },
+            ]
+
+            [package.dev-dependencies]
+            dev = [
+                { name = "pytest" },
+            ]
+
+            [package.metadata]
+            requires-dist = [{ name = "anyio", specifier = ">=4" }]
+
+            [[package]]
+            name = "numpy"
+            version = "1.26.4"
+            source = { registry = "https://pypi.org/simple" }
+
+            [[package]]
+            name = "numpy"
+            version = "2.1.0"
+            source = { registry = "https://pypi.org/simple" }
+
+            [[package]]
+            name = "pillow"
+            version = "10.0.0"
+            source = { registry = "https://pypi.org/simple" }
+
+            [[package]]
+            name = "pytest"
+            version = "8.3.3"
+            source = { registry = "https://pypi.org/simple" }
+            dependencies = [
+                { name = "pluggy" },
+            ]
+
+            [[package]]
+            name = "pluggy"
+            version = "1.5.0"
+            source = { registry = "https://pypi.org/simple" }
+
+            [[package]]
+            name = "six"
+            version = "1.16.0"
+            source = { registry = "https://pypi.org/simple" }
+
+            [[package]]
+            name = "sniffio"
+            version = "1.3.1"
+            source = { registry = "https://pypi.org/simple" }
+            """;
+
+    @Test
+    void uvGraph() {
+        LockFiles.Lock lock = LockFiles.uv(UV, List.of(dep("AnyIO", ">=4", false), dep("pytest", ">=8", true)));
+        assertEquals("uv.lock", lock.file());
+        assertEquals(Map.of("AnyIO", "4.6.0", "pytest", "8.3.3"), lock.direct());
+        assertEquals(List.of(locked("idna", "3.10", List.of("AnyIO"), false), locked("sniffio", "1.3.1", List.of("AnyIO"), false),
+                locked("pluggy", "1.5.0", List.of("pytest"), true)), lock.transitive());
+    }
+
+    @Test
+    void uvTwoVersionsNamedByVersion() {
+        LockFiles.Lock lock = LockFiles.uv(UV, List.of(dep("numpy", ">=1", false)));
+        assertEquals(Map.of("numpy", "2.1.0"), lock.direct());   // the version the project's own entry names
+    }
+
+    @Test
+    void uvRootFromEditableAndOptional() {
+        LockFiles.Lock lock = LockFiles.uv(UV, List.of(dep("pillow", ">=10", false)));
+        assertEquals(Map.of("pillow", "10.0.0"), lock.direct());
+    }
+
+    @Test
+    void uvGitWalked() {
+        LockFiles.Lock lock = LockFiles.uv(UV, List.of(dep("mine", "", false)));
+        assertEquals(Map.of(), lock.direct());
+        assertEquals(List.of(locked("six", "1.16.0", List.of("mine"), false)), lock.transitive());
+    }
 }
