@@ -128,12 +128,30 @@ How it works:
   up, and neither can packages `hosted:` on another server. Each package's newest version on pub.dev gives the repo
   (its `repository` link, then its `homepage`, then its `issue_tracker`). `pubspec.lock` and pub workspaces aren't read.
 - Dependencies from one repo (such as `@babel/*` or the Jackson modules) are checked once.
-- Only dependency names go to npm, PyPI, Maven Central, crates.io, RubyGems, Packagist, NuGet, pub.dev or a Go module's own domain; your GitHub token
+- Only dependency names (and, for OSV.dev, their versions) go to npm, PyPI, Maven Central, crates.io, RubyGems, Packagist, NuGet, pub.dev, OSV.dev or a Go module's own domain; your GitHub token
   never does.
 - Dependencies that can't be checked are listed with the reason, for example `not found on npm`,
   `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `not found on RubyGems`, `not found on Packagist`, `not found on NuGet`, `not found on pub.dev`, `not on pub.dev (hosted at <host>)`, `no repository listed`, `GitHub link isn't a repo: <link>`, `repository not on GitHub: <host>`,
   `local or non-registry dependency`, `name set by a variable` or
   `not a Maven dependency this tool can read` (such as `project(":core")` or `files(...)`).
+
+### Warnings: deprecated packages and known vulnerabilities
+Next to each dependency, a **Warnings** column (desktop app and CI comment) or a `warning:` line (command line) says:
+
+- **Deprecated by its author**, from the page the lookup already read: npm's `deprecated` message
+  (`deprecated: request has been deprecated, …`), pub.dev's discontinued flag (`discontinued; use … instead`),
+  Packagist's `abandoned` (`abandoned: use symfony/mailer instead`) and a Maven relocation
+  (`moved to com.mysql:mysql-connector-j`). PyPI, crates.io, RubyGems, NuGet and Go have no such flag here.
+- **Known vulnerabilities** from [OSV.dev](https://osv.dev), asked once per run for all packages:
+  - in the version your build file pins exactly (`2 known vulnerabilities in pinned 4.17.15: GHSA-…, CVE-…`):
+    a plain version in Maven, Gradle, .NET and Go, `==` in Python, a bare version in npm, Composer and Dart,
+    `=1.2.3` in Cargo, `= 1.2.3` or a bare version in Ruby. Ranges such as `^4.17.0` aren't guessed at.
+  - in the package's newest release (`1 vulnerability unfixed in the newest release 2.88.2: GHSA-…`), for every
+    package but Go modules. Shown once when that is the version you pin.
+
+In the CI comment each ID links to its page on osv.dev. Packages that couldn't be mapped to a repo show their
+warnings in the "not checked" list. Warnings never fail a run. If OSV.dev can't be reached, the report says
+`vulnerability check failed: …` and everything else carries on.
 
 ## Claude's assessment (optional)
 For each **stale** repo, Claude Opus 5.5 (`claude-opus-5-5`) reads the facts the app collected and

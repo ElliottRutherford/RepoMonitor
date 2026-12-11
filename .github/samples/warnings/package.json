@@ -1,0 +1,8 @@
+{
+  "name": "warnings-sample",
+  "private": true,
+  "dependencies": {
+    "lodash": "4.17.15",
+    "request": "^2.88.0"
+  }
+}

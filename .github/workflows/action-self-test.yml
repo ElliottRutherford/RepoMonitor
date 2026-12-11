@@ -45,6 +45,8 @@ jobs:
           - { deps: .github/samples/php/composer.json, expect: "Seldaek/monolog symfony/console sebastianbergmann/phpunit" }
           - { deps: .github/samples/dotnet/Sample.csproj, expect: "JamesNK/Newtonsoft.Json serilog/serilog DapperLib/Dapper xunit/xunit" }
           - { deps: .github/samples/dart/pubspec.yaml, expect: "dart-lang/http rrousselGit/provider felangel/bloc" }
+          # lodash pinned to a version with known vulnerabilities, and request, deprecated by its author
+          - { deps: .github/samples/warnings/package.json, expect: "lodash/lodash request/request", warn: "](https://osv.dev/vulnerability/GHSA- deprecated:" }
     steps:
       - uses: actions/checkout@v7
       - id: health
@@ -58,10 +60,14 @@ jobs:
         env:
           REPORT: ${{ steps.health.outputs.report-file }}
           EXPECT: ${{ matrix.expect }}
+          WARN: ${{ matrix.warn }}
         run: |
           test -s "$REPORT" || { echo "::error::No report was written"; exit 1; }
           for repo in $EXPECT; do
             grep -qF "](https://github.com/$repo)" "$REPORT" || { echo "::error::$repo is missing from the report"; failed=1; }
+          done
+          for text in $WARN; do
+            grep -qF "$text" "$REPORT" || { echo "::error::No warning with $text in the report"; failed=1; }
           done
           if grep -qiE '[a-z] error: ' "$REPORT"; then echo "::error::A lookup failed:"; grep -iE '[a-z] error: ' "$REPORT"; failed=1; fi
           exit "${failed:-0}"
