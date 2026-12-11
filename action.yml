@@ -12,7 +12,7 @@ inputs:
     description: >-
       Build file to check, relative to the repository root: package.json, requirements*.txt, pyproject.toml,
       Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile, composer.json,
-      *.csproj, *.fsproj, *.vbproj or packages.config. One file per step.
+      *.csproj, *.fsproj, *.vbproj, packages.config or pubspec.yaml. One file per step.
     required: true
   months:
     description: Stale if no upkeep by a person in this many months (1-120).

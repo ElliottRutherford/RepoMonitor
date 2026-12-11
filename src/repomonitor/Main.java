@@ -37,7 +37,7 @@ public class Main {
               --deps FILE         also check the GitHub repos behind a build file's dependencies
                                   (package.json, requirements*.txt, pyproject.toml, Pipfile, pom.xml,
                                   build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile, composer.json,
-                                  *.csproj/.fsproj/.vbproj, packages.config)
+                                  *.csproj/.fsproj/.vbproj, packages.config, pubspec.yaml)
               --npm FILE          same as --deps
               --format F          text (default) or markdown, for a CI summary or pull request comment
               --max N             check at most N repos per run (default %d)

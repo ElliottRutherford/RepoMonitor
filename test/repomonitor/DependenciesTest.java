@@ -24,7 +24,7 @@ class DependenciesTest {
         Files.writeString(f, "x");
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Dependencies.read(f));
         assertEquals("Not a supported build file (use package.json, requirements.txt, pyproject.toml, Pipfile, pom.xml, "
-                + "build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile, composer.json, *.csproj or packages.config)", e.getMessage());
+                + "build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile, composer.json, *.csproj, packages.config or pubspec.yaml)", e.getMessage());
     }
 
     @Test
@@ -95,6 +95,15 @@ class DependenciesTest {
         assertEquals(new Dependencies.Parsed("packagist", List.of(dep("monolog/monolog", "^3", false)), List.of()), p);
         assertEquals("package", Dependencies.noun("packagist", 1));
         assertEquals("packages", Dependencies.noun("packagist", 2));
+    }
+
+    @Test
+    void dispatchesDart(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("pubspec.yaml"), "name: app\ndependencies:\n  http: ^1.2.0\n");
+        Dependencies.Parsed p = Dependencies.read(dir.resolve("pubspec.yaml"));
+        assertEquals(new Dependencies.Parsed("pub", List.of(dep("http", "^1.2.0", false)), List.of()), p);
+        assertEquals("package", Dependencies.noun("pub", 1));
+        assertEquals("packages", Dependencies.noun("pub", 2));
     }
 
     @Test

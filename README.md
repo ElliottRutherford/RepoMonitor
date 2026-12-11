@@ -64,7 +64,7 @@ GitHub API calls each. Untick **Suggest active forks of stale repos**, or pass `
 Point it at a build file and it checks the GitHub repo behind each direct dependency, so you see which
 of your dependencies nobody maintains anymore. It reads `package.json` (npm), `requirements*.txt` and
 `pyproject.toml` and `Pipfile` (Python), `pom.xml` (Maven), `build.gradle` / `build.gradle.kts` (Gradle),
-`libs.versions.toml` (a Gradle version catalog), `go.mod` (Go), `Cargo.toml` (Rust), `Gemfile` (Ruby), `composer.json` (PHP) and `.csproj`/`.fsproj`/`.vbproj` or `packages.config` (.NET).
+`libs.versions.toml` (a Gradle version catalog), `go.mod` (Go), `Cargo.toml` (Rust), `Gemfile` (Ruby), `composer.json` (PHP) `.csproj`/`.fsproj`/`.vbproj` or `packages.config` (.NET) and `pubspec.yaml` (Dart and Flutter).
 
 - **Desktop app:** **Load dependencies…** next to "Load from file…". The repos are added to the list, a
   **Dependency** column shows which dependency each repo came from, and a dialog lists any it couldn't map.
@@ -122,11 +122,16 @@ How it works:
   `developmentDependency` entries of the older `packages.config`. Conditions are ignored: every package is read once.
   Each package's newest stable version on nuget.org gives the repo (its `.nuspec` repository link, then its project
   link). Load one project at a time: `.sln` files and `packages.lock.json` aren't read.
+- **Dart/Flutter:** `pubspec.yaml`'s `dependencies` and `dev_dependencies` (marked `(dev)`) are read;
+  `dependency_overrides` only changes versions, so it's ignored, and so are SDK entries such as `flutter` and
+  `flutter_test`. A `git:` dependency on GitHub is used directly; other `git:` and `path:` dependencies can't be looked
+  up, and neither can packages `hosted:` on another server. Each package's newest version on pub.dev gives the repo
+  (its `repository` link, then its `homepage`, then its `issue_tracker`). `pubspec.lock` and pub workspaces aren't read.
 - Dependencies from one repo (such as `@babel/*` or the Jackson modules) are checked once.
-- Only dependency names go to npm, PyPI, Maven Central, crates.io, RubyGems, Packagist, NuGet or a Go module's own domain; your GitHub token
+- Only dependency names go to npm, PyPI, Maven Central, crates.io, RubyGems, Packagist, NuGet, pub.dev or a Go module's own domain; your GitHub token
   never does.
 - Dependencies that can't be checked are listed with the reason, for example `not found on npm`,
-  `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `not found on RubyGems`, `not found on Packagist`, `not found on NuGet`, `no repository listed`, `GitHub link isn't a repo: <link>`, `repository not on GitHub: <host>`,
+  `not found on PyPI`, `not found on Maven Central`, `not found on crates.io`, `not found on RubyGems`, `not found on Packagist`, `not found on NuGet`, `not found on pub.dev`, `not on pub.dev (hosted at <host>)`, `no repository listed`, `GitHub link isn't a repo: <link>`, `repository not on GitHub: <host>`,
   `local or non-registry dependency`, `name set by a variable` or
   `not a Maven dependency this tool can read` (such as `project(":core")` or `files(...)`).
 
@@ -300,7 +305,7 @@ jobs:
 - This repository must be public for other people's repos, or any public repo, to use the action. While
   it is private, it works only from its owner's other *private* repos, after allowing it under
   Settings → Actions → General → Access.
-- If the registry (npm, PyPI, Maven Central, crates.io, RubyGems, Packagist or NuGet) can't be reached, the dependencies it couldn't look up are
+- If the registry (npm, PyPI, Maven Central, crates.io, RubyGems, Packagist, NuGet or pub.dev) can't be reached, the dependencies it couldn't look up are
   listed in the report and the run fails, rather than passing without checking them.
 - `.github/workflows/action-self-test.yml` runs the action on this project's own `build.gradle.kts`.
 

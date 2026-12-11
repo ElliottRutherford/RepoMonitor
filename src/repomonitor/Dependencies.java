@@ -87,7 +87,8 @@ final class Dependencies {
 
     /** "packages" for npm, "dependencies" for Maven (singular when count is 1). */
     static String noun(String ecosystem, int count) {
-        if (ecosystem.equals("npm") || ecosystem.equals("pypi") || ecosystem.equals("packagist") || ecosystem.equals("nuget")) return count == 1 ? "package" : "packages";
+        if (ecosystem.equals("npm") || ecosystem.equals("pypi") || ecosystem.equals("packagist") || ecosystem.equals("nuget")
+                || ecosystem.equals("pub")) return count == 1 ? "package" : "packages";
         if (ecosystem.equals("go")) return count == 1 ? "module" : "modules";
         if (ecosystem.equals("cargo")) return count == 1 ? "crate" : "crates";
         if (ecosystem.equals("rubygems")) return count == 1 ? "gem" : "gems";
@@ -146,9 +147,9 @@ final class Dependencies {
         boolean requirements = name.contains("requirements") && name.endsWith(".txt");
         boolean dotnetProject = name.endsWith(".csproj") || name.endsWith(".fsproj") || name.endsWith(".vbproj");
         if (!requirements && !dotnetProject && !List.of("package.json", "pyproject.toml", "pipfile", "pom.xml", "build.gradle", "build.gradle.kts",
-                "libs.versions.toml", "go.mod", "cargo.toml", "gemfile", "composer.json", "packages.config").contains(name)) {
+                "libs.versions.toml", "go.mod", "cargo.toml", "gemfile", "composer.json", "packages.config", "pubspec.yaml").contains(name)) {
             throw new IllegalArgumentException("Not a supported build file (use package.json, requirements.txt, "
-                    + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile, composer.json, *.csproj or packages.config)");
+                    + "pyproject.toml, Pipfile, pom.xml, build.gradle(.kts), libs.versions.toml, go.mod, Cargo.toml, Gemfile, composer.json, *.csproj, packages.config or pubspec.yaml)");
         }
         String text;
         try {
@@ -169,6 +170,7 @@ final class Dependencies {
             case "gemfile" -> RubyFiles.parse(text);
             case "composer.json" -> PhpFiles.parse(text);
             case "packages.config" -> DotNetFiles.packagesConfig(text);
+            case "pubspec.yaml" -> DartFiles.parse(text);
             case "build.gradle", "build.gradle.kts" -> JavaBuildFiles.gradle(text, catalogNear(file));
             default -> throw new IllegalStateException("unreachable: " + name);
         };
@@ -219,6 +221,7 @@ final class Dependencies {
             case "rubygems" -> new RubyGems()::resolve;
             case "packagist" -> new Packagist()::resolve;
             case "nuget" -> new NuGet()::resolve;
+            case "pub" -> new PubDev()::resolve;
             default -> new MavenCentral()::resolve;
         };
         return map(p.deps(), p.unread(), resolve, progress);
