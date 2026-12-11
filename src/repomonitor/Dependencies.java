@@ -86,7 +86,11 @@ final class Dependencies {
     }
 
     /** What a build file lists. ecosystem: "npm" or "maven". unread: entries that could not be read at all. */
-    record Parsed(String ecosystem, List<Dependency> deps, List<Unmapped> unread) {}
+    record Parsed(String ecosystem, List<Dependency> deps, List<Unmapped> unread, LockFiles.Lock lock) {
+        Parsed(String ecosystem, List<Dependency> deps, List<Unmapped> unread) {
+            this(ecosystem, deps, unread, null);
+        }
+    }
 
     /** The registry could not be asked (outage, timeout), as opposed to answering "not found" or "not on GitHub". */
     static boolean lookupFailed(Unmapped u) {
@@ -197,7 +201,7 @@ final class Dependencies {
         }
         if (requirements) return PythonFiles.requirements(text, name.contains("dev") || name.contains("test"));
         if (dotnetProject) return DotNetFiles.project(text, centralNear(file));
-        return switch (name) {
+        Parsed parsed = switch (name) {
             case "package.json" -> new Parsed("npm", NpmRegistry.parse(text), List.of());
             case "pyproject.toml" -> PythonFiles.pyproject(text);
             case "pipfile" -> PythonFiles.pipfile(text);
@@ -212,6 +216,7 @@ final class Dependencies {
             case "build.gradle", "build.gradle.kts" -> JavaBuildFiles.gradle(text, catalogNear(file));
             default -> throw new IllegalStateException("unreachable: " + name);
         };
+        return new Parsed(parsed.ecosystem(), parsed.deps(), parsed.unread(), LockFiles.near(file, parsed));
     }
 
     /** Directory.Packages.props (central package versions) in the project's folder or up to 3 folders above. */
