@@ -119,6 +119,7 @@ final class Theme {
                 -fx-background-color: white; -fx-background-radius: 8;
                 -fx-border-color: -line; -fx-border-radius: 8; -fx-padding: 12 14;
             }
+            .detail-warnings { -fx-text-fill: #92400e; }
             .detail-title { -fx-font-size: 15px; -fx-font-weight: bold; -fx-text-fill: #111827; }
             .report {
                 -fx-font-family: "Cascadia Mono", "Consolas", "Menlo", monospace; -fx-font-size: 12px;

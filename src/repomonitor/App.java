@@ -161,6 +161,7 @@ public class App extends Application {
     private final Label detailVerdict = new Label();
     private final Label detailSource = new Label();
     private final Label detailHistory = new Label();
+    private final Label detailWarnings = new Label();   // the selected repo's warnings in full, one package per line
     private final TextArea detailText = new TextArea();
 
     // summary cards
@@ -384,12 +385,12 @@ public class App extends Application {
         table.getColumns().add(pkgCol);
         table.getColumns().add(statusCol);
         table.getColumns().add(changeCol);
+        table.getColumns().add(warningsCol);   // early, so it shows at the default window size
         table.getColumns().add(lastCol);
         table.getColumns().add(daysCol);
         table.getColumns().add(sourceCol);
         table.getColumns().add(verdictCol);
         table.getColumns().add(forkCol);
-        table.getColumns().add(warningsCol);
         explain(warningsCol, "Deprecated by its author, or with known security vulnerabilities (from OSV.dev) in "
                 + "the version you pin or in its newest release. Hover a cell to read it all.");
         warningsCol.setCellFactory(c -> new TableCell<>() {
@@ -469,13 +470,16 @@ public class App extends Application {
         detailFork.setOnAction(e -> openFork(table.getSelectionModel().getSelectedItem()));
         detailHistory.getStyleClass().add("hint");
         detailHistory.setWrapText(true);
+        detailWarnings.getStyleClass().add("detail-warnings");
+        detailWarnings.setWrapText(true);
+        detailWarnings.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);   // wrap instead of cutting off with "..."
         HBox detailHeader = new HBox(10, detailTitle, detailStatus, detailVerdict, spacer(), detailLink);
         detailHeader.setAlignment(Pos.CENTER_LEFT);
         detailText.setEditable(false);
         detailText.setWrapText(true);
         detailText.getStyleClass().add("report");
         VBox.setVgrow(detailText, Priority.ALWAYS);
-        VBox detail = new VBox(6, detailHeader, detailSource, detailFork, detailHistory, detailText);
+        VBox detail = new VBox(6, detailHeader, detailSource, detailWarnings, detailFork, detailHistory, detailText);
         detail.getStyleClass().add("detail");
         showDetail(null);
 
@@ -630,6 +634,10 @@ public class App extends Application {
         detailFork.setVisible(fork);
         detailFork.setManaged(fork);
         if (fork) detailFork.setText("Active fork: " + row.fork.get() + "  ·  " + row.forkNote + "  ↗");
+        boolean warned = has && !row.warnings.get().isEmpty();
+        detailWarnings.setVisible(warned);
+        detailWarnings.setManaged(warned);
+        if (warned) detailWarnings.setText("⚠ " + row.warnings.get().replace(" | ", "\n⚠ ").replace("; ", "\n⚠ "));
         if (!has) {
             detailTitle.setText(rows.isEmpty() ? "No results yet" : "Select a repository");
             detailSource.setText("Click a row in the table to see why it is stale or active, its history, "
