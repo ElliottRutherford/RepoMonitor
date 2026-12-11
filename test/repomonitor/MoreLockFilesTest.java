@@ -585,4 +585,37 @@ class MoreLockFilesTest {
         LockFiles.Lock lock = LockFiles.yarn(text, List.of(dep("foo", "^1.0.0", false), dep("bar", "o/bar#1a2b3c", false)));
         assertEquals(Map.of(), lock.direct());
     }
+
+    static final String UV_CORE = """
+
+            [[package]]
+            name = "core"
+            version = "0.1.0"
+            source = { editable = "libs/core" }
+            dependencies = [
+                { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" } },
+            ]
+            """;
+
+    @Test
+    void uvMemberDependency() {
+        String text = UV.replace("    { name = \"numpy\", version = \"2.1.0\", source = { registry = \"https://pypi.org/simple\" } },\n", "") + UV_CORE;
+        assertEquals(Map.of("numpy", "1.26.4"), LockFiles.uv(text, List.of(dep("numpy", ">=1", false))).direct());
+    }
+
+    @Test
+    void uvTwoLocalsDisagree() {
+        assertEquals(Map.of(), LockFiles.uv(UV + UV_CORE, List.of(dep("numpy", ">=1", false))).direct());
+    }
+
+    @Test
+    void yarnResolutionsFallback() {
+        assertEquals(Map.of("ms", "2.1.2"), LockFiles.yarn(BERRY, List.of(dep("ms", "^2.0.0", false))).direct());
+        assertEquals(Map.of("left-pad", "1.3.0"), LockFiles.yarn(YARN1, List.of(dep("left-pad", "^1.0.0", false))).direct());
+    }
+
+    @Test
+    void yarnFallbackNeverChecksWalked() {
+        assertEquals(Map.of(), LockFiles.yarn(BERRY, List.of(dep("mine", "^0.1.0", false))).direct());
+    }
 }

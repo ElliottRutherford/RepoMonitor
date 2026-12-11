@@ -411,6 +411,8 @@ final class LockFiles {
         Map<String, String> ids = new LinkedHashMap<>();
         for (Dependencies.Dependency d : direct) {
             String id = idOf.get(yarnKey(d.name(), d.spec(), berry));
+            // filed under another range (package.json "resolutions"): the lock's only entry for the package, if there is one
+            if (id == null) id = onlyOne(new ArrayList<>(nodes.keySet()), k -> nodes.get(k).name().equals(d.name()));
             if (id != null) ids.put(d.name(), id);
         }
         return npmStyle("yarn.lock", nodes, direct, ids);
@@ -431,6 +433,12 @@ final class LockFiles {
 
     private static String unquote(String s) {
         return s.length() > 1 && s.startsWith("\"") && s.endsWith("\"") ? s.substring(1, s.length() - 1) : s;
+    }
+
+    /** The one distinct item matching, or null for none or several. */
+    private static String onlyOne(List<String> items, java.util.function.Predicate<String> match) {
+        List<String> found = items.stream().filter(match).distinct().toList();
+        return found.size() == 1 ? found.get(0) : null;
     }
 
     // ---------- Cargo ----------
@@ -459,6 +467,7 @@ final class LockFiles {
         }
         Map<String, Node> nodes = new LinkedHashMap<>();
         Map<String, String> root = null;
+        List<String> localDeps = new ArrayList<>();   // what the workspace's own crates name, for a lock with no root entry
         for (Map<String, String> p : packages) {
             String n = p.getOrDefault("name", ""), v = p.getOrDefault("version", "");
             if (n.isEmpty() || v.isEmpty()) continue;
@@ -469,6 +478,7 @@ final class LockFiles {
                 String id = cargoId(d, byName);
                 if (id != null) deps.add(id);
             }
+            if (source.isEmpty()) localDeps.addAll(deps);
             // a crate from a path or git is walked through but not checked: only registry crates are on crates.io
             nodes.put(n + " " + v, new Node(n, source.startsWith("registry+") || source.startsWith("sparse+") ? v : "", deps));
         }
@@ -480,8 +490,9 @@ final class LockFiles {
                 for (String s : PythonFiles.strings(root.getOrDefault("dependencies", ""))) {
                     if (Dependencies.key("cargo", s.split(" ")[0]).equals(key)) id = cargoId(s, byName);
                 }
-            } else if (byName.getOrDefault(key, List.of()).size() == 1) {
-                id = byName.get(key).get(0);
+            } else {
+                id = onlyOne(localDeps, e -> Dependencies.key("cargo", e.split(" ")[0]).equals(key));
+                if (id == null && byName.getOrDefault(key, List.of()).size() == 1) id = byName.get(key).get(0);
             }
             if (id != null && nodes.containsKey(id)) ids.put(d.name(), id);
         }
@@ -691,12 +702,12 @@ final class LockFiles {
             byName.computeIfAbsent(n, k -> new ArrayList<>()).add(n + " " + p.getOrDefault("version", ""));
         }
         Map<String, Node> nodes = new LinkedHashMap<>();
-        List<String> rootEdges = null;
+        List<String> localEdges = new ArrayList<>();   // what the project and its workspace members name
         for (Map<String, String> p : packages) {
             String n = p.getOrDefault("name", "");
             if (n.isEmpty()) continue;
             String source = p.getOrDefault("source", "");
-            boolean project = source.matches(".*\\b(editable|virtual)\\s*=\\s*\"\\.\".*");
+            boolean project = source.matches(".*\\b(editable|virtual)\\s*=.*");   // the project or a workspace member
             List<String> deps = new ArrayList<>();
             p.forEach((k, v) -> {
                 // a dependency's dev groups aren't installed with it: only the project's own count
@@ -704,18 +715,16 @@ final class LockFiles {
                     deps.addAll(uvEdges(v, byName));
                 }
             });
-            if (project) rootEdges = deps;
+            if (project) localEdges.addAll(deps);
             nodes.put(PythonFiles.normalize(n) + " " + p.getOrDefault("version", ""),
                     new Node(n, source.contains("registry") ? p.getOrDefault("version", "") : "", deps));
         }
         Map<String, String> ids = new LinkedHashMap<>();
         for (Dependencies.Dependency d : direct) {
             String key = PythonFiles.normalize(d.name());
-            String id = null;
-            if (rootEdges != null) {
-                for (String e : rootEdges) if (e.startsWith(key + " ")) id = e;
-            }
-            if (id == null && byName.getOrDefault(key, List.of()).size() == 1) id = byName.get(key).get(0);
+            List<String> named = localEdges.stream().filter(e -> e.startsWith(key + " ")).distinct().toList();
+            String id = named.size() == 1 ? named.get(0) : null;
+            if (named.isEmpty() && byName.getOrDefault(key, List.of()).size() == 1) id = byName.get(key).get(0);
             if (id != null && nodes.containsKey(id)) ids.put(d.name(), id);
         }
         return withDirect("uv.lock", nodes, direct, ids);

@@ -474,4 +474,24 @@ class LockFilesTest {
         LockFiles.Lock lock = LockFiles.read("Gemfile.lock", "Gemfile", t -> LockFiles.gemfile(t, List.of()), text);
         assertEquals("Gemfile.lock couldn't be read (it ends early); versions from Gemfile", lock.note());
     }
+
+    static final String VIRTUAL = "version = 3\n\n"
+            + "[[package]]\nname = \"a\"\nversion = \"0.1.0\"\ndependencies = [\"serde 1.0.200\"]\n\n"
+            + "[[package]]\nname = \"b\"\nversion = \"0.1.0\"\ndependencies = [\"log\"]\n\n"
+            + "[[package]]\nname = \"log\"\nversion = \"0.4.20\"\n" + REG + "dependencies = [\"serde 0.9.0\"]\n\n"
+            + "[[package]]\nname = \"serde\"\nversion = \"0.9.0\"\n" + REG + "\n"
+            + "[[package]]\nname = \"serde\"\nversion = \"1.0.200\"\n" + REG;
+
+    @Test
+    void cargoVirtualWorkspaceOneVersionNamed() {
+        LockFiles.Lock lock = LockFiles.cargo(VIRTUAL, null, List.of(dep("serde", "1", false)));
+        assertEquals(Map.of("serde", "1.0.200"), lock.direct());
+    }
+
+    @Test
+    void cargoVirtualWorkspaceTwoVersionsNamed() {
+        String text = VIRTUAL.replace("dependencies = [\"log\"]", "dependencies = [\"log\", \"serde 0.9.0\"]");
+        LockFiles.Lock lock = LockFiles.cargo(text, null, List.of(dep("serde", "1", false)));
+        assertEquals(Map.of(), lock.direct());
+    }
 }
