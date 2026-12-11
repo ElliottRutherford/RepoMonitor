@@ -88,6 +88,7 @@ public class App extends Application {
         final SimpleStringProperty change = new SimpleStringProperty("");
         final SimpleStringProperty fork = new SimpleStringProperty("");       // best active fork, "" if none
         final SimpleStringProperty pkg = new SimpleStringProperty("");        // dependencies from Load dependencies, "" if none
+        final SimpleStringProperty warnings = new SimpleStringProperty("");   // their deprecation/vulnerability warnings
         String forkNote = "";
         final SimpleStringProperty detail = new SimpleStringProperty("");
 
@@ -95,6 +96,7 @@ public class App extends Application {
             this.key = e.repo();
             this.checkedAt = checkedAt;
             repo.set(e.repo());
+            warnings.set(e.warnings());   // not in update(): a live result has none, they come from the mapping
             update(e);
         }
 
@@ -122,7 +124,7 @@ public class App extends Application {
         History.Entry entry() {
             return new History.Entry(key, failed ? "error" : stale ? "stale" : "active",
                     status.get().equals("Archived"), lastActivity.get(), source.get(), description,
-                    verdict.get(), error, detail.get(), fork.get(), forkNote);
+                    verdict.get(), error, detail.get(), fork.get(), forkNote, warnings.get());
         }
 
         boolean stale() { return stale; }
@@ -377,6 +379,7 @@ public class App extends Application {
         TableColumn<Row, String> changeCol = col("Change", 105, r -> r.change);
         changeCol.setCellFactory(c -> badgeCell());
         TableColumn<Row, String> forkCol = col("Active fork", 150, r -> r.fork);
+        TableColumn<Row, String> warningsCol = col("Warnings", 200, r -> r.warnings);
         table.getColumns().add(repoCol);
         table.getColumns().add(pkgCol);
         table.getColumns().add(statusCol);
@@ -386,6 +389,18 @@ public class App extends Application {
         table.getColumns().add(sourceCol);
         table.getColumns().add(verdictCol);
         table.getColumns().add(forkCol);
+        table.getColumns().add(warningsCol);
+        explain(warningsCol, "Deprecated by its author, or with known security vulnerabilities (from OSV.dev) in "
+                + "the version you pin or in its newest release. Hover a cell to read it all.");
+        warningsCol.setCellFactory(c -> new TableCell<>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty ? null : item);
+                setTooltip(empty || item == null || item.isEmpty() ? null
+                        : new javafx.scene.control.Tooltip(item.replace(" | ", "\n")));
+            }
+        });
         explain(pkgCol, "The project's dependencies that come from this repo (from Load dependencies…).");
         explain(repoCol, "The repository, as owner/name. Double-click a row to open it on GitHub.");
         explain(statusCol, "Active: a person did upkeep within your window. Stale: nobody did. "
@@ -878,8 +893,11 @@ public class App extends Application {
         StringBuilder sb = new StringBuilder();
         for (Dependencies.Unmapped u : m.unmapped()) {
             sb.append(u.dependency().name()).append(u.dependency().dev() ? " (dev)" : "")
-                    .append("  —  ").append(u.reason()).append('\n');
+                    .append("  —  ").append(u.reason());
+            if (!m.warnings(u.dependency()).isEmpty()) sb.append("  (").append(String.join("; ", m.warnings(u.dependency()))).append(')');
+            sb.append('\n');
         }
+        if (m.vulnerabilityNote() != null) sb.append('\n').append(m.vulnerabilityNote()).append('\n');
         Alert alert = new Alert(Alert.AlertType.INFORMATION, sb.toString().strip());
         alert.initOwner(stage);
         alert.setTitle(eco + " " + Dependencies.noun(eco, 2));
@@ -1018,7 +1036,10 @@ public class App extends Application {
     private void addRow(Checker.Result result, Map<String, Row> byRepo, List<History.Run> earlier,
                         OffsetDateTime checkedAt) {
         Row r = new Row(result, checkedAt);
-        if (npm != null) r.pkg.set(npm.label(result.repo()));
+        if (npm != null) {
+            r.pkg.set(npm.label(result.repo()));
+            r.warnings.set(npm.warningsFor(result.repo()));
+        }
         r.change.set(History.change(History.entryOf(result), earlier).label);
         byRepo.put(result.repo(), r);
         Platform.runLater(() -> {

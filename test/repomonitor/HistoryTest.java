@@ -27,7 +27,8 @@ class HistoryTest {
     static History.Entry e(String repo, String status) {
         return new History.Entry(repo, status, false, "2026-01-01", "commit", "d \"quoted\"\nline2", "",
                 status.equals("error") ? "GitHub API 404: x" : "", "detail with é and \"quotes\"\n\tand tabs",
-                status.equals("stale") ? "fan/fork" : "", status.equals("stale") ? "3 commits ahead · 12 stars" : "");
+                status.equals("stale") ? "fan/fork" : "", status.equals("stale") ? "3 commits ahead · 12 stars" : "",
+                status.equals("stale") ? "a: deprecated: \"use b\"\nnow | b: 1 known vulnerability in pinned 1.0: GHSA-1" : "");
     }
 
     static History.Run run(int week, History.Entry... entries) {
@@ -108,5 +109,26 @@ class HistoryTest {
         try (Stream<Path> files = Files.list(dir)) {
             assertTrue(files.noneMatch(p -> p.toString().endsWith(".tmp")), "no temp files left behind");
         }
+    }
+    @Test
+    void warningsRoundTrip(@TempDir Path dir) throws Exception {
+        History h = new History(dir);
+        h.save(run(1, e("a/b", "stale"), e("c/d", "active")));
+        History.Run loaded = h.load().get(0);
+        assertEquals("a: deprecated: \"use b\"\nnow | b: 1 known vulnerability in pinned 1.0: GHSA-1",
+                loaded.find("a/b").warnings());
+        assertEquals("", loaded.find("c/d").warnings());
+    }
+
+    @Test
+    void oldFileWithoutWarnings(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("run-20261101T130000Z.json"), """
+                {"checkedAt": "2026-11-01T13:00Z", "months": 6, "entries": [
+                  {"repo": "a/b", "status": "stale", "archived": false, "lastUpkeep": "2026-01-01", "from": "commit",
+                   "description": "", "verdict": "", "error": "", "detail": "", "fork": "", "forkNote": ""}]}
+                """);
+        History.Entry e = new History(dir).load().get(0).find("a/b");
+        assertEquals("stale", e.status());
+        assertEquals("", e.warnings());
     }
 }

@@ -242,4 +242,56 @@ class MainTest {
         assertTrue(md.contains("- ⚠️ New, error: [o/missing](https://github.com/o/missing) (g:missing)"), md);
         assertTrue(!md.contains(": [o/fresh]") && !md.contains("No changes since"), md);
     }
+    // ---------- warnings ----------
+
+    static Dependencies.Mapping warned() {
+        Dependencies.Dependency lodash = dep("lodash", false);
+        Dependencies.Dependency gone = dep("gone", false);
+        Map<String, List<Dependencies.Dependency>> repos = new LinkedHashMap<>();
+        repos.put("lodash/lodash", List.of(lodash));
+        repos.put("o/quiet", List.of(dep("quiet", false)));
+        return new Dependencies.Mapping(repos, List.of(new Dependencies.Unmapped(gone, "no repository listed")),
+                Map.of(lodash, List.of("deprecated: use | es-toolkit",
+                                "2 known vulnerabilities in pinned 4.17.15: GHSA-35jh-r3h4-6jhm, CVE-2021-23337"),
+                        gone, List.of("discontinued")),
+                null);
+    }
+
+    @Test
+    void textShowsWarningLine() {
+        Dependencies.Mapping m = warned();
+        assertEquals("        warning: deprecated: use | es-toolkit; 2 known vulnerabilities in pinned 4.17.15: "
+                + "GHSA-35jh-r3h4-6jhm, CVE-2021-23337", Main.warningLine(m, "lodash/lodash"));
+        assertEquals("", Main.warningLine(m, "o/quiet"));
+        assertEquals("", Main.warningLine(null, "o/quiet"));
+    }
+
+    @Test
+    void summaryShowsUnmappedWarningsAndNote() {
+        Dependencies.Mapping m = warned();
+        assertEquals("""
+                npm: 3 packages, 2 mapped to 2 repos, 1 not mapped:
+                  gone  no repository listed  (discontinued)
+                """, Main.depsSummary("npm", m));
+        Dependencies.Mapping failed = new Dependencies.Mapping(m.repos(), List.of(), m.warnings(),
+                "vulnerability check failed: OSV.dev answered 503");
+        assertEquals("npm: 2 packages, 2 mapped to 2 repos.\nvulnerability check failed: OSV.dev answered 503\n",
+                Main.depsSummary("npm", failed));
+    }
+
+    @Test
+    void markdownWarningsColumnLinksOsv() {
+        Checker.Report report = new Checker.Report(List.of(checked("lodash/lodash", 10, null),
+                checked("o/quiet", 10, null)), 0, null);
+        String md = Main.markdown("package.json", report, 6, warned(), null);
+        assertTrue(md.contains("| Status | Repository | Dependency | Last upkeep | Warnings | Note |"), md);
+        assertTrue(md.contains("deprecated: use \\| es-toolkit<br>2 known vulnerabilities in pinned 4.17.15: "
+                + "[GHSA-35jh-r3h4-6jhm](https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm), "
+                + "[CVE-2021-23337](https://osv.dev/vulnerability/CVE-2021-23337) |"), md);
+        assertTrue(md.contains("- `gone`: no repository listed (discontinued)"), md);
+        Dependencies.Mapping failed = new Dependencies.Mapping(warned().repos(), List.of(), Map.of(),
+                "vulnerability check failed: OSV.dev answered 503");
+        String md2 = Main.markdown("package.json", report, 6, failed, null);
+        assertTrue(md2.contains("Vulnerability check failed: OSV.dev answered 503.\n"), md2);
+    }
 }

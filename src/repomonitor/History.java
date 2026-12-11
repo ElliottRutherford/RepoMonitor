@@ -36,7 +36,8 @@ final class History {
     /** One repo in one run. status is "active", "stale" or "error". Dates are yyyy-mm-dd. */
     record Entry(String repo, String status, boolean archived, String lastUpkeep, String from,
                  String description, String verdict, String error, String detail,
-                 String fork, String forkNote) {   // best active fork ("" if none), e.g. "12 commits ahead · 40 stars"
+                 String fork, String forkNote,   // best active fork ("" if none), e.g. "12 commits ahead · 40 stars"
+                 String warnings) {   // its packages' deprecation and vulnerability warnings, "" if none
         boolean stale() { return "stale".equals(status); }
         boolean failed() { return "error".equals(status); }
 
@@ -145,7 +146,7 @@ final class History {
         RepoHealth h = r.health();
         if (h == null) {
             return new Entry(r.repo(), "error", false, "", "", "", "", r.error(),
-                    "Could not check " + r.repo() + ":\n" + r.error(), "", "");
+                    "Could not check " + r.repo() + ":\n" + r.error(), "", "", "");
         }
         RepoHealth.Signal last = h.lastActivity();
         String detail = r.summary() == null ? h.toReport()
@@ -154,7 +155,7 @@ final class History {
         return new Entry(r.repo(), h.stale() ? "stale" : "active", h.archived(),
                 last.at().toLocalDate().toString(), last.kind(), h.description(),
                 r.verdict() == null ? "" : r.verdict(), "", detail,
-                best == null ? "" : best.fullName(), best == null ? "" : best.note());
+                best == null ? "" : best.fullName(), best == null ? "" : best.note(), "");
     }
 
     // ---------- comparing ----------
@@ -225,6 +226,7 @@ final class History {
               .append(", \"detail\": ").append(Json.quote(e.detail()))
               .append(", \"fork\": ").append(Json.quote(e.fork()))
               .append(", \"forkNote\": ").append(Json.quote(e.forkNote()))
+              .append(", \"warnings\": ").append(Json.quote(e.warnings()))
               .append('}');
         }
         return sb.append("\n  ]\n}\n").toString();
@@ -238,7 +240,8 @@ final class History {
                 entries.add(new Entry(Json.str(o, "repo"), Json.str(o, "status"), Json.bool(o, "archived"),
                         Json.str(o, "lastUpkeep"), Json.str(o, "from"), Json.str(o, "description"),
                         Json.str(o, "verdict"), Json.str(o, "error"), Json.str(o, "detail"),
-                        Json.str(o, "fork"), Json.str(o, "forkNote")));   // "" in files saved before forks
+                        Json.str(o, "fork"), Json.str(o, "forkNote"),   // "" in files saved before forks
+                        Json.str(o, "warnings")));   // "" in files saved before warnings
             }
         }
         return new Run(OffsetDateTime.parse(Json.str(root, "checkedAt")), Json.integer(root, "months"), entries);

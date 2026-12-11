@@ -286,13 +286,22 @@ public class Main {
         int repos = m.repos().size();
         StringBuilder sb = new StringBuilder(ecosystem + ": " + total + " " + Dependencies.noun(ecosystem, total) + ", "
                 + mapped + " mapped to " + repos + (repos == 1 ? " repo" : " repos"));
-        if (m.unmapped().isEmpty()) return sb.append(".\n").toString();
+        String note = m.vulnerabilityNote() == null ? "" : m.vulnerabilityNote() + "\n";
+        if (m.unmapped().isEmpty()) return sb.append(".\n").append(note).toString();
         sb.append(", ").append(m.unmapped().size()).append(" not mapped:\n");
         for (Dependencies.Unmapped u : m.unmapped()) {
+            List<String> warnings = m.warnings(u.dependency());
             sb.append("  ").append(u.dependency().name()).append(u.dependency().dev() ? " (dev)" : "")
-                    .append("  ").append(u.reason()).append('\n');
+                    .append("  ").append(u.reason())
+                    .append(warnings.isEmpty() ? "" : "  (" + String.join("; ", warnings) + ")").append('\n');
         }
-        return sb.toString();
+        return sb.append(note).toString();
+    }
+
+    /** "        warning: ..." for a repo whose packages have warnings, "" otherwise. */
+    static String warningLine(Dependencies.Mapping deps, String repo) {
+        String w = deps == null ? "" : deps.warningsFor(repo);
+        return w.isEmpty() ? "" : "        warning: " + w;
     }
 
     /** "  (express)" after a repo that came from --deps, "" otherwise. */
@@ -351,6 +360,10 @@ public class Main {
                     .append(" could not be looked up** (registry error, listed below), so ")
                     .append(lookupErrors == 1 ? "its repo was" : "their repos were").append(" not checked.\n\n");
         }
+        if (m.vulnerabilityNote() != null) {
+            md.append(Character.toUpperCase(m.vulnerabilityNote().charAt(0))).append(cell(m.vulnerabilityNote().substring(1)))
+                    .append(".\n\n");
+        }
         if (results.isEmpty()) {
             md.append("No dependencies with a GitHub repository to check.\n");
         } else {
@@ -370,7 +383,7 @@ public class Main {
                     .append(errors > 0 ? ", " + errors + " could not be checked.\n\n" : ".\n\n");
             if (changes != null) md.append(changesSection(results, m, changes, lastRun, months));
             results.sort(java.util.Comparator.comparingInt(r -> rank(r, m, newNames)));   // stable: keeps check order
-            md.append("| Status | Repository | Dependency | Last upkeep | Note |\n|---|---|---|---|---|\n");
+            md.append("| Status | Repository | Dependency | Last upkeep | Warnings | Note |\n|---|---|---|---|---|---|\n");
             for (Checker.Result r : results) {
                 RepoHealth h = r.health();
                 String status = h == null ? "⚠️ Error" : r.stale() ? "🔴 Stale" : "🟢 Active";
@@ -389,6 +402,7 @@ public class Main {
                 }
                 md.append("| ").append(status).append(" | [").append(r.repo()).append("](https://github.com/")
                         .append(r.repo()).append(") | ").append(names).append(" | ").append(upkeep).append(" | ")
+                        .append(mdWarnings(m, m.repos().getOrDefault(r.repo(), List.of()))).append(" | ")
                         .append(String.join(" · ", note)).append(" |\n");
             }
             if (report.notChecked() > 0) {
@@ -404,7 +418,10 @@ public class Main {
                     .append(" not checked</summary>\n\n");
             for (Dependencies.Unmapped u : m.unmapped()) {
                 md.append("- `").append(u.dependency().name().replace("`", "'")).append("`")
-                        .append(u.dependency().dev() ? " (dev)" : "").append(": ").append(cell(u.reason())).append('\n');
+                        .append(u.dependency().dev() ? " (dev)" : "").append(": ").append(cell(u.reason()));
+                List<String> warnings = m.warnings(u.dependency());
+                if (!warnings.isEmpty()) md.append(" (").append(String.join("; ", warnings.stream().map(Main::mdWarning).toList())).append(')');
+                md.append('\n');
             }
             md.append("\n</details>\n");
         }
@@ -412,6 +429,30 @@ public class Main {
                 .append("Stale: no commit, release, merged PR or maintainer reply by a person in ").append(months)
                 .append(" months.</sub>\n");
         return md.toString();
+    }
+
+    private static final java.util.regex.Pattern VULNERABILITIES = java.util.regex.Pattern.compile(
+            "(\\d+ (?:known )?vulnerabilit(?:y|ies) (?:in pinned|unfixed in the newest release) \\S+: )(.+)");
+
+    /** The warnings of a repo's packages for a table cell, one per line, each named when the repo has several. */
+    private static String mdWarnings(Dependencies.Mapping m, List<Dependencies.Dependency> deps) {
+        List<String> lines = new ArrayList<>();
+        for (Dependencies.Dependency d : deps) {
+            for (String w : m.warnings(d)) lines.add((deps.size() > 1 ? cell(d.name()) + ": " : "") + mdWarning(w));
+        }
+        return String.join("<br>", lines);
+    }
+
+    /** One warning as Markdown, each vulnerability ID linked to its OSV.dev page. */
+    private static String mdWarning(String warning) {
+        java.util.regex.Matcher v = VULNERABILITIES.matcher(warning);
+        if (!v.matches()) return cell(warning);
+        List<String> links = new ArrayList<>();
+        for (String id : v.group(2).split(", ")) {
+            String safe = id.replaceAll("[^A-Za-z0-9._:-]", "");
+            links.add("[" + safe + "](https://osv.dev/vulnerability/" + safe + ")");
+        }
+        return cell(v.group(1)) + " " + String.join(", ", links);
     }
 
     /** "### What changed since the last run": newly stale, new errors, recovered, each with its dependencies. */
@@ -489,6 +530,8 @@ public class Main {
             History.Change c = changes.getOrDefault(r.repo(), History.Change.NONE);
             String mark = c == History.Change.NONE || c == History.Change.FIRST_CHECK ? "" : "  [" + c.label + "]";
             System.out.printf("%s  %-" + width + "s  %s%s%s%n", label, r.repo(), rest, mark, packages(npm, r.repo()));
+            String warning = warningLine(npm, r.repo());
+            if (!warning.isEmpty()) System.out.println(warning);
         }
 
         for (Checker.Result r : results) {
