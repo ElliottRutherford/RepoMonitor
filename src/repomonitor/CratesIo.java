@@ -67,6 +67,11 @@ final class CratesIo {
         } catch (RuntimeException e) {
             return Resolution.none("crates.io error: unreadable answer");
         }
+        String stable = Json.str(body, "crate", "max_stable_version");
+        return fromLinks(body).with(stable.isBlank() ? Json.str(body, "crate", "max_version") : stable, null);
+    }
+
+    private static Resolution fromLinks(Object body) {
         String repository = Json.str(body, "crate", "repository").strip();
         String homepage = Json.str(body, "crate", "homepage").strip();
         for (String url : new String[] {repository, homepage}) {

@@ -133,4 +133,13 @@ class PyPITest {
         pkg("org-only", "{\"Source\": \"https://github.com/org\"}", null);
         assertEquals("GitHub link isn't a repo: https://github.com/org", resolve(p, "org-only").reason());
     }
+    @Test
+    void newestVersion() throws Exception {
+        PyPI p = pypi();
+        answers.put("/pypi/requests/json", "{\"info\": {\"name\": \"requests\", \"version\": \"2.32.3\", \"project_urls\": {\"Source\": \"https://github.com/psf/requests\"}}}");
+        Dependencies.Resolution r = resolve(p, "requests");
+        assertEquals("psf/requests", r.repo());
+        assertEquals("2.32.3", r.latest());
+        assertEquals(null, r.deprecated());
+    }
 }

@@ -89,6 +89,11 @@ final class NpmRegistry {
         } catch (RuntimeException e) {
             return Resolution.none("npm registry error: unreadable answer");
         }
+        String deprecated = Json.at(body, "deprecated") instanceof String s && !s.isBlank() ? "deprecated: " + s.strip() : null;
+        return fromRepository(body).with(Json.str(body, "version"), deprecated);
+    }
+
+    private static Resolution fromRepository(Object body) {
         Object repository = Json.at(body, "repository");
         String url = repository instanceof Map<?, ?> ? Json.str(repository, "url") : repository == null ? "" : repository.toString();
         if (url.isBlank()) return Resolution.none("no repository listed");

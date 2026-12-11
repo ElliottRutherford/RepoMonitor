@@ -62,6 +62,13 @@ final class Packagist {
             }
             if (newest != null) break;
         }
+        Object abandoned = Json.at(newest, "abandoned");
+        String note = Boolean.TRUE.equals(abandoned) ? "abandoned"
+                : abandoned instanceof String s && !s.isBlank() ? "abandoned: use " + s.strip() + " instead" : null;
+        return fromLinks(newest).with(Json.at(newest, "version") instanceof String v ? v : null, note);
+    }
+
+    private static Resolution fromLinks(Object newest) {
         String first = null;   // the first link given, for the reason
         for (Object[] path : new Object[][] {{"source", "url"}, {"support", "source"}, {"homepage"}}) {
             if (!(Json.at(newest, path) instanceof String url) || url.isBlank()) continue;   // links are strings

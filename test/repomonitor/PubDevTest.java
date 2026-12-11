@@ -60,7 +60,7 @@ class PubDevTest {
     void repositoryFirst() throws Exception {
         PubDev p = pub();
         pkg("http", "\"homepage\": \"https://github.com/wrong/home\", \"repository\": \"https://github.com/dart-lang/http\"");
-        assertEquals(Dependencies.Resolution.repo("dart-lang/http"), resolve(p, "http"));
+        assertEquals("dart-lang/http", (resolve(p, "http")).repo());
         assertEquals(List.of("/api/packages/http"), requested);
         assertTrue(agents.get(0).startsWith("repo-health-monitor"), agents.get(0));
     }
@@ -108,8 +108,7 @@ class PubDevTest {
     @Test
     void gitHubSpecNeedsNoLookup() throws Exception {
         PubDev p = pub();
-        assertEquals(Dependencies.Resolution.repo("o/a"),
-                p.resolve(new Dependencies.Dependency("a", "https://github.com/o/a.git", false)));
+        assertEquals("o/a", (p.resolve(new Dependencies.Dependency("a", "https://github.com/o/a.git", false))).repo());
         assertEquals(List.of(), requested);
     }
     @Test
@@ -125,5 +124,19 @@ class PubDevTest {
         pkg("http", "\"repository\": \"https://github.com/dart-lang/http\"");
         assertEquals("dart-lang/http", resolve(p, "HTTP").repo());
         assertEquals(List.of("/api/packages/http"), requested);
+    }
+    @Test
+    void newestVersionAndDiscontinued() throws Exception {
+        PubDev p = pub();
+        pkg("http", "\"repository\": \"https://github.com/dart-lang/http\"");
+        answers.put("/api/packages/old", "{\"name\": \"old\", \"isDiscontinued\": true, \"latest\": {\"version\": \"0.7.7\", \"pubspec\": {\"repository\": \"https://github.com/o/old\"}}}");
+        answers.put("/api/packages/gone", "{\"name\": \"gone\", \"isDiscontinued\": true, \"replacedBy\": \"gone_plus\", \"latest\": {\"version\": \"1.0.0\", \"pubspec\": {}}}");
+        Dependencies.Resolution http = resolve(p, "http");
+        assertEquals("2.0.0", http.latest());
+        assertEquals(null, http.deprecated());
+        assertEquals("discontinued", resolve(p, "old").deprecated());
+        Dependencies.Resolution gone = resolve(p, "gone");
+        assertEquals("no repository listed", gone.reason());
+        assertEquals("discontinued; use gone_plus instead", gone.deprecated());
     }
 }

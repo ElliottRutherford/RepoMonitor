@@ -49,9 +49,15 @@ final class Dependencies {
     }
 
     /** Where one dependency lives: repo ("owner/name") or, if none, the reason. */
-    record Resolution(String repo, String reason) {
-        static Resolution repo(String repo) { return new Resolution(repo, null); }
-        static Resolution none(String reason) { return new Resolution(null, reason); }
+    /** A lookup's answer: the repo or why there's none, plus the newest version and any deprecation note (null if unknown). */
+    record Resolution(String repo, String reason, String latest, String deprecated) {
+        static Resolution repo(String repo) { return new Resolution(repo, null, null, null); }
+        static Resolution none(String reason) { return new Resolution(null, reason, null, null); }
+
+        Resolution with(String latest, String deprecated) {
+            return new Resolution(repo, reason, latest == null || latest.isBlank() ? null : latest.strip(),
+                    deprecated == null || deprecated.isBlank() ? null : deprecated.strip());
+        }
     }
 
     /** What a build file lists. ecosystem: "npm" or "maven". unread: entries that could not be read at all. */

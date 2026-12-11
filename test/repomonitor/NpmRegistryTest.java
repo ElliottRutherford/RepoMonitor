@@ -90,7 +90,8 @@ class NpmRegistryTest {
                 "/@babel%2Fparser/latest", "{\"repository\":{\"url\":\"https://github.com/babel/babel.git\",\"directory\":\"packages/babel-parser\"}}",
                 "/bare/latest", "{\"name\":\"bare\"}",
                 "/lab/latest", "{\"repository\":\"https://gitlab.com/o/r\"}",
-                "/strings/latest", "{\"repository\":\"github:o/strings\"}");
+                "/strings/latest", "{\"repository\":\"github:o/strings\"}",
+                "/request/latest", "{\"version\":\"2.88.2\",\"deprecated\":\"request has been deprecated\",\"repository\":\"https://github.com/request/request\"}");
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             String path = exchange.getRequestURI().getRawPath();
@@ -181,5 +182,16 @@ class NpmRegistryTest {
         assertEquals("bitbucket.org", NpmRegistry.hostOf("git@bitbucket.org:o/r.git"));
         assertEquals("gitlab.com", NpmRegistry.hostOf("git+https://user@gitlab.com/o/r"));
         assertEquals("unknown", NpmRegistry.hostOf("???"));
+    }
+    @Test
+    void newestVersionAndDeprecation() throws Exception {
+        NpmRegistry r = fakeRegistry();
+        Dependencies.Resolution res = r.resolve(new Dependencies.Dependency("request", "^2.88.0", false));
+        assertEquals("request/request", res.repo());
+        assertEquals("2.88.2", res.latest());
+        assertEquals("deprecated: request has been deprecated", res.deprecated());
+        Dependencies.Resolution plain = r.resolve(new Dependencies.Dependency("express", "^5", false));
+        assertEquals(null, plain.latest());
+        assertEquals(null, plain.deprecated());
     }
 }

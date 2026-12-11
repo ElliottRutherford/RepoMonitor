@@ -64,6 +64,10 @@ final class RubyGems {
         } catch (RuntimeException e) {
             return Resolution.none("RubyGems error: unreadable answer");
         }
+        return fromLinks(body).with(Json.str(body, "version"), null);
+    }
+
+    private static Resolution fromLinks(Object body) {
         String firstLink = null;
         for (Object[] path : new Object[][] {{"source_code_uri"}, {"homepage_uri"}, {"metadata", "source_code_uri"},
                 {"metadata", "homepage_uri"}, {"bug_tracker_uri"}, {"metadata", "bug_tracker_uri"}}) {

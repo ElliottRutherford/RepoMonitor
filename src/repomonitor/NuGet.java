@@ -60,13 +60,15 @@ final class NuGet {
             List<Element> repository = JavaBuildFiles.children(metadata, "repository");
             String repoUrl = repository.isEmpty() ? "" : repository.get(0).getAttribute("url").strip();
             String projectUrl = JavaBuildFiles.text(metadata, "projectUrl");
+            String chosen = JavaBuildFiles.text(metadata, "version");   // the nuspec keeps the version's own capitals
+            chosen = chosen.isEmpty() ? version : chosen;
             for (String url : List.of(repoUrl, projectUrl)) {
                 String repo = url.isEmpty() ? null : PythonFiles.gitHubRepo(url);
-                if (repo != null) return Resolution.repo(repo);
+                if (repo != null) return Resolution.repo(repo).with(chosen, null);
             }
             String first = !repoUrl.isEmpty() ? repoUrl : projectUrl;
-            return first.isEmpty() ? Resolution.none("no repository listed")
-                    : Resolution.none(NpmRegistry.notOnGitHub(first));
+            return (first.isEmpty() ? Resolution.none("no repository listed")
+                    : Resolution.none(NpmRegistry.notOnGitHub(first))).with(chosen, null);
         } catch (IOException e) {
             String why = e.getMessage() == null || e.getMessage().isBlank() ? e.getClass().getSimpleName() : e.getMessage();
             return Resolution.none("NuGet error: " + why);

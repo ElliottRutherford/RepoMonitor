@@ -149,4 +149,12 @@ class CratesIoTest {
     void notOnGitHubDropsControlCharacters() {
         assertEquals("GitHub link isn't a repo: https://github.com/o[2J", NpmRegistry.notOnGitHub("https://github.com/o\u001b[2J"));
     }
+    @Test
+    void newestVersion() throws Exception {
+        CratesIo c = crates();
+        answers.put("/api/v1/crates/serde", "{\"crate\": {\"name\": \"serde\", \"max_version\": \"2.0.0-rc.1\", \"max_stable_version\": \"1.0.217\", \"repository\": \"https://github.com/serde-rs/serde\"}}");
+        answers.put("/api/v1/crates/pre", "{\"crate\": {\"name\": \"pre\", \"max_version\": \"0.1.0-alpha\", \"max_stable_version\": null, \"repository\": \"https://github.com/o/pre\"}}");
+        assertEquals("1.0.217", resolve(c, "serde").latest());
+        assertEquals("0.1.0-alpha", resolve(c, "pre").latest());
+    }
 }

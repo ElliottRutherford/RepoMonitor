@@ -61,7 +61,15 @@ final class MavenCentral {
             String version = JavaBuildFiles.text(versioning, "release");
             if (version.isEmpty()) version = JavaBuildFiles.text(versioning, "latest");
             if (version.isEmpty()) return Resolution.none("not found on Maven Central");
+            Resolution r = fromPoms(startGroup, startArtifact, version, relocations);
+            return r.with(version, r.deprecated());   // the dependency's own newest version, also after a relocation
+        } catch (Stop s) {
+            return Resolution.none(s.getMessage());
+        }
+    }
 
+    private Resolution fromPoms(String startGroup, String startArtifact, String version, int relocations) throws Stop {
+        {
             String group = startGroup;
             String artifact = startArtifact;
             String firstUrl = null;
@@ -77,7 +85,10 @@ final class MavenCentral {
                         String a = JavaBuildFiles.text(moved, "artifactId");
                         g = g.isEmpty() ? group : g;
                         a = a.isEmpty() ? artifact : a;
-                        if (!(g.equals(group) && a.equals(artifact))) return resolve(g, a, relocations + 1);
+                        if (!(g.equals(group) && a.equals(artifact))) {
+                            Resolution there = resolve(g, a, relocations + 1);   // keeps the last move of a chain
+                            return there.with(null, there.deprecated() != null ? there.deprecated() : "moved to " + g + ":" + a);
+                        }
                     }
                 }
                 Element scm = JavaBuildFiles.children(pom, "scm").stream().findFirst().orElse(null);
@@ -100,8 +111,6 @@ final class MavenCentral {
                 if (group.isEmpty() || artifact.isEmpty() || version.isEmpty() || version.contains("${")) break;
             }
             return Resolution.none(firstUrl == null ? "no repository listed" : NpmRegistry.notOnGitHub(firstUrl));
-        } catch (Stop s) {
-            return Resolution.none(s.getMessage());
         }
     }
 

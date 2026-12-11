@@ -67,7 +67,7 @@ class NuGetTest {
         versions("newtonsoft.json", "12.0.1", "13.0.3", "14.0.0-beta1");
         nuspec("newtonsoft.json", "13.0.3", "<repository type=\"git\" url=\"https://github.com/JamesNK/Newtonsoft.Json\" commit=\"abc\" />"
                 + "<projectUrl>https://www.newtonsoft.com/json</projectUrl>");
-        assertEquals(Dependencies.Resolution.repo("JamesNK/Newtonsoft.Json"), resolve(n, "Newtonsoft.Json"));
+        assertEquals("JamesNK/Newtonsoft.Json", (resolve(n, "Newtonsoft.Json")).repo());
         assertEquals(List.of("/newtonsoft.json/index.json", "/newtonsoft.json/13.0.3/newtonsoft.json.nuspec"), requested);
         assertEquals(List.of(CratesIo.USER_AGENT, CratesIo.USER_AGENT), agents);
     }
@@ -77,7 +77,7 @@ class NuGetTest {
         NuGet n = nuget();
         versions("p", "1.0.0-a", "1.0.0-b");
         nuspec("p", "1.0.0-b", "<repository url=\"https://github.com/o/p\" />");
-        assertEquals(Dependencies.Resolution.repo("o/p"), resolve(n, "P"));
+        assertEquals("o/p", (resolve(n, "P")).repo());
         assertEquals("/p/1.0.0-b/p.nuspec", requested.get(1));
     }
 
@@ -88,8 +88,8 @@ class NuGetTest {
         nuspec("w", "1.0.0", "<projectUrl>https://github.com/o/r/wiki</projectUrl>");
         versions("x", "2.0.0");
         nuspec("x", "2.0.0", "<repository type=\"git\" /><projectUrl>https://github.com/o/x</projectUrl>");
-        assertEquals(Dependencies.Resolution.repo("o/r"), resolve(n, "w"));
-        assertEquals(Dependencies.Resolution.repo("o/x"), resolve(n, "x"));
+        assertEquals("o/r", (resolve(n, "w")).repo());
+        assertEquals("o/x", (resolve(n, "x")).repo());
     }
 
     @Test
@@ -131,6 +131,13 @@ class NuGetTest {
         NuGet n = nuget();
         versions("bom", "1.0.0");
         answers.put("/bom/1.0.0/bom.nuspec", "\uFEFF<?xml version=\"1.0\"?><package><metadata><repository url=\"https://github.com/o/bom\" /></metadata></package>");
-        assertEquals(Dependencies.Resolution.repo("o/bom"), resolve(n, "bom"));
+        assertEquals("o/bom", (resolve(n, "bom")).repo());
+    }
+    @Test
+    void newestVersion() throws Exception {
+        NuGet n = nuget();
+        versions("serilog", "3.0.0", "4.2.0", "5.0.0-dev");
+        nuspec("serilog", "4.2.0", "<repository type=\"git\" url=\"https://github.com/serilog/serilog\" />");
+        assertEquals("4.2.0", resolve(n, "Serilog").latest());
     }
 }

@@ -142,4 +142,10 @@ class RubyGemsTest {
             assertTrue(gapMs >= 100, "requests " + gapMs + " ms apart");   // arrival jitters; unpaced is ~0 ms. PacerTest checks the exact spacing
         }
     }
+    @Test
+    void newestVersion() throws Exception {
+        RubyGems c = gems();
+        gem("rails", "\"version\": \"8.0.1\", \"source_code_uri\": \"https://github.com/rails/rails\"");
+        assertEquals("8.0.1", resolve(c, "rails").latest());
+    }
 }

@@ -67,7 +67,8 @@ final class PyPI {
         } catch (RuntimeException e) {
             return Resolution.none("PyPI error: unreadable answer");
         }
-        return fromLinks(Json.at(body, "info", "project_urls"), Json.str(body, "info", "home_page"));
+        return fromLinks(Json.at(body, "info", "project_urls"), Json.str(body, "info", "home_page"))
+                .with(Json.str(body, "info", "version"), null);
     }
 
     /** Labelled source links first, then any GitHub link, then the homepage. */

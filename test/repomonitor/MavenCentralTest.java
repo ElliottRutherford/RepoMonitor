@@ -64,7 +64,7 @@ class MavenCentralTest {
         pom("com.anthropic", "anthropic-java", "3.17.0",
                 "<url>https://example.com/docs</url><scm><url>https://github.com/anthropics/anthropic-sdk-java</url>"
                         + "<connection>scm:git:git://github.com/wrong/one.git</connection></scm>");
-        assertEquals(Dependencies.Resolution.repo("anthropics/anthropic-sdk-java"), resolve(c, "com.anthropic:anthropic-java"));
+        assertEquals("anthropics/anthropic-sdk-java", (resolve(c, "com.anthropic:anthropic-java")).repo());
     }
 
     @Test
@@ -100,7 +100,7 @@ class MavenCentralTest {
         pom("o", "lab", "1", "<scm><url>https://gitlab.com/o/lab</url></scm>"
                 + "<parent><groupId>o</groupId><artifactId>p</artifactId><version>2</version></parent>");
         pom("o", "p", "2", "<scm><url>https://github.com/o/p</url></scm>");
-        assertEquals(Dependencies.Resolution.none("repository not on GitHub: gitlab.com"), resolve(c, "o:lab"));
+        assertEquals("repository not on GitHub: gitlab.com", (resolve(c, "o:lab")).reason());
     }
 
     @Test
@@ -189,5 +189,21 @@ class MavenCentralTest {
         assertEquals(List.of("o/a"), List.copyOf(m.repos().keySet()));
         assertEquals("o:a (dev)", m.label("o/a"));
         assertEquals("not found on Maven Central", m.unmapped().get(0).reason());
+    }
+    @Test
+    void newestVersionAndRelocation() throws Exception {
+        MavenCentral c = central();
+        release("mysql", "mysql-connector-java", "8.0.33");
+        pom("mysql", "mysql-connector-java", "8.0.33", "<distributionManagement><relocation>"
+                + "<groupId>com.mysql</groupId><artifactId>mysql-connector-j</artifactId></relocation></distributionManagement>");
+        release("com.mysql", "mysql-connector-j", "9.1.0");
+        pom("com.mysql", "mysql-connector-j", "9.1.0", "<scm><url>https://github.com/mysql/mysql-connector-j</url></scm>");
+        Dependencies.Resolution r = resolve(c, "mysql:mysql-connector-java");
+        assertEquals("mysql/mysql-connector-j", r.repo());
+        assertEquals("8.0.33", r.latest());   // the dependency's own newest version, which is what OSV is asked about
+        assertEquals("moved to com.mysql:mysql-connector-j", r.deprecated());
+        Dependencies.Resolution plain = resolve(c, "com.mysql:mysql-connector-j");
+        assertEquals("9.1.0", plain.latest());
+        assertEquals(null, plain.deprecated());
     }
 }

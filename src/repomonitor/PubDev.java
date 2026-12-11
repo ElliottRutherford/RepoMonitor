@@ -52,12 +52,22 @@ final class PubDev {
         }
         if (response.statusCode() == 404) return Resolution.none("not found on pub.dev");
         if (response.statusCode() != 200) return Resolution.none("pub.dev error: " + response.statusCode());
-        Object pubspec;
+        Object root;
         try {
-            pubspec = Json.at(Json.parse(response.body()), "latest", "pubspec");
+            root = Json.parse(response.body());
         } catch (RuntimeException e) {
             return Resolution.none("pub.dev error: unreadable answer");
         }
+        String note = null;
+        if (Boolean.TRUE.equals(Json.at(root, "isDiscontinued"))) {
+            String by = Json.at(root, "replacedBy") instanceof String s ? s.strip() : "";
+            note = by.isEmpty() ? "discontinued" : "discontinued; use " + by + " instead";
+        }
+        return fromLinks(Json.at(root, "latest", "pubspec"))
+                .with(Json.at(root, "latest", "version") instanceof String v ? v : null, note);
+    }
+
+    private static Resolution fromLinks(Object pubspec) {
         String first = null;   // the first link given, for the reason
         for (String key : new String[] {"repository", "homepage", "issue_tracker"}) {
             if (!(Json.at(pubspec, key) instanceof String url) || url.isBlank()) continue;   // links are strings

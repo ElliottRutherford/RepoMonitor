@@ -60,7 +60,7 @@ class PackagistTest {
     void sourceUrl() throws Exception {
         Packagist p = packagist();
         pkg("monolog/monolog", "\"source\": {\"type\": \"git\", \"url\": \"https://github.com/Seldaek/monolog.git\"}");
-        assertEquals(Dependencies.Resolution.repo("Seldaek/monolog"), resolve(p, "monolog/monolog"));
+        assertEquals("Seldaek/monolog", (resolve(p, "monolog/monolog")).repo());
         assertEquals(List.of("/p2/monolog/monolog.json"), requested);
         assertEquals(List.of(CratesIo.USER_AGENT), agents);
     }
@@ -69,7 +69,7 @@ class PackagistTest {
     void sshSourceUrl() throws Exception {
         Packagist p = packagist();
         pkg("o/r", "\"source\": {\"url\": \"git@github.com:o/r.git\"}");
-        assertEquals(Dependencies.Resolution.repo("o/r"), resolve(p, "o/r"));
+        assertEquals("o/r", (resolve(p, "o/r")).repo());
     }
 
     @Test
@@ -77,8 +77,8 @@ class PackagistTest {
         Packagist p = packagist();
         pkg("o/s", "\"dist\": {\"url\": \"https://x\"}, \"support\": {\"source\": \"https://github.com/o/s/tree/1.0\"}");
         pkg("o/h", "\"homepage\": \"https://github.com/o/h\"");
-        assertEquals(Dependencies.Resolution.repo("o/s"), resolve(p, "o/s"));
-        assertEquals(Dependencies.Resolution.repo("o/h"), resolve(p, "o/h"));
+        assertEquals("o/s", (resolve(p, "o/s")).repo());
+        assertEquals("o/h", (resolve(p, "o/h")).repo());
     }
 
     @Test
@@ -118,7 +118,7 @@ class PackagistTest {
         answers.put("/p2/roave/security-advisories.json", "{\"packages\": {\"roave/security-advisories\": []}}");
         answers.put("/p2/roave/security-advisories~dev.json", "{\"packages\": {\"roave/security-advisories\": "
                 + "[{\"version\": \"dev-latest\", \"source\": {\"url\": \"https://github.com/Roave/SecurityAdvisories.git\"}}]}}");
-        assertEquals(Dependencies.Resolution.repo("Roave/SecurityAdvisories"), resolve(p, "roave/security-advisories"));
+        assertEquals("Roave/SecurityAdvisories", (resolve(p, "roave/security-advisories")).repo());
         assertEquals(List.of("/p2/roave/security-advisories.json", "/p2/roave/security-advisories~dev.json"), requested);
     }
 
@@ -131,5 +131,17 @@ class PackagistTest {
         assertEquals("no repository listed", resolve(p, "o/num").reason());
         assertEquals("repository not on GitHub: gitlab.com", resolve(p, "o/sup").reason());
         assertEquals("GitHub link isn't a repo: https://github.com/o", resolve(p, "o/org").reason());
+    }
+    @Test
+    void newestVersionAndAbandoned() throws Exception {
+        Packagist p = packagist();
+        pkg("o/live", "\"source\": {\"url\": \"https://github.com/o/live\"}");
+        pkg("o/gone", "\"abandoned\": true, \"source\": {\"url\": \"https://github.com/o/gone\"}");
+        pkg("o/moved", "\"abandoned\": \"symfony/mailer\", \"source\": {\"url\": \"https://github.com/o/moved\"}");
+        Dependencies.Resolution live = resolve(p, "o/live");
+        assertEquals("2.0.0", live.latest());
+        assertEquals(null, live.deprecated());
+        assertEquals("abandoned", resolve(p, "o/gone").deprecated());
+        assertEquals("abandoned: use symfony/mailer instead", resolve(p, "o/moved").deprecated());
     }
 }
