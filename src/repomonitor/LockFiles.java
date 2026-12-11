@@ -44,6 +44,21 @@ final class LockFiles {
                 }
                 return notYet(dir, name, "yarn.lock", "pnpm-lock.yaml");
             }
+            case "cargo.toml" -> {
+                Path at = dir;
+                for (int up = 0; up <= 3 && at != null; up++, at = at.getParent()) {   // a workspace keeps one Cargo.lock at its root
+                    Path p = at.resolve("Cargo.lock");
+                    if (Files.isRegularFile(p)) {
+                        String root = cargoName(Files.readString(manifest, StandardCharsets.UTF_8));
+                        return read(p, name, text -> cargo(text, root, parsed.deps()));
+                    }
+                }
+                return null;
+            }
+            case "composer.json" -> {
+                Path p = dir.resolve("composer.lock");
+                return Files.isRegularFile(p) ? read(p, name, text -> composer(text, parsed.deps())) : null;
+            }
             default -> {
                 return null;
             }
@@ -126,15 +141,10 @@ final class LockFiles {
                     Json.str(v, "version"), deps));
         });
         Map<String, String> ids = new LinkedHashMap<>();
-        Map<String, String> versions = new LinkedHashMap<>();
         for (Dependencies.Dependency d : direct) {
-            String id = "node_modules/" + d.name();
-            if (nodes.containsKey(id)) {
-                ids.put(d.name(), id);
-                versions.put(d.name(), nodes.get(id).version());
-            }
+            if (nodes.containsKey("node_modules/" + d.name())) ids.put(d.name(), "node_modules/" + d.name());
         }
-        return new Lock(file, versions, reachable(nodes, direct, ids), null);
+        return withDirect(file, nodes, direct, ids);
     }
 
     /** Node's lookup: the nearest node_modules folder above the package that has the dependency. */
@@ -149,11 +159,165 @@ final class LockFiles {
         }
     }
 
+    // ---------- Cargo ----------
+
+    /** The [package] name in a Cargo.toml, or "" (a virtual workspace manifest has none). */
+    static String cargoName(String manifest) {
+        String section = "";
+        for (String raw : manifest.split("\\R")) {
+            String line = PythonFiles.withoutComment(raw).strip();
+            if (line.startsWith("[")) section = line;
+            else if (section.equals("[package]") && line.matches("name\\s*=.*")) {
+                List<String> v = PythonFiles.strings(line.substring(line.indexOf('=') + 1));
+                return v.isEmpty() ? "" : v.get(0);
+            }
+        }
+        return "";
+    }
+
+    static Lock cargo(String text, String rootName, List<Dependencies.Dependency> direct) {
+        List<Map<String, String>> packages = tables(text, "package");
+        if (packages.isEmpty()) return Lock.problem("Cargo.lock", couldNot("Cargo.lock", "it has no [[package]] entries", "Cargo.toml"));
+        Map<String, List<String>> byName = new LinkedHashMap<>();   // crate key to its ids ("name version")
+        for (Map<String, String> p : packages) {
+            byName.computeIfAbsent(Dependencies.key("cargo", p.getOrDefault("name", "")), k -> new ArrayList<>())
+                  .add(p.getOrDefault("name", "") + " " + p.getOrDefault("version", ""));
+        }
+        Map<String, Node> nodes = new LinkedHashMap<>();
+        Map<String, String> root = null;
+        for (Map<String, String> p : packages) {
+            String n = p.getOrDefault("name", ""), v = p.getOrDefault("version", "");
+            if (n.isEmpty() || v.isEmpty()) continue;
+            String source = p.getOrDefault("source", "");
+            if (source.isEmpty() && n.equals(rootName)) root = p;
+            List<String> deps = new ArrayList<>();
+            for (String d : PythonFiles.strings(p.getOrDefault("dependencies", ""))) {
+                String id = cargoId(d, byName);
+                if (id != null) deps.add(id);
+            }
+            // a crate from a path or git is walked through but not checked: only registry crates are on crates.io
+            nodes.put(n + " " + v, new Node(n, source.startsWith("registry+") || source.startsWith("sparse+") ? v : "", deps));
+        }
+        Map<String, String> ids = new LinkedHashMap<>();
+        for (Dependencies.Dependency d : direct) {
+            String id = null;
+            String key = Dependencies.key("cargo", d.name());
+            if (root != null) {
+                for (String s : PythonFiles.strings(root.getOrDefault("dependencies", ""))) {
+                    if (Dependencies.key("cargo", s.split(" ")[0]).equals(key)) id = cargoId(s, byName);
+                }
+            } else if (byName.getOrDefault(key, List.of()).size() == 1) {
+                id = byName.get(key).get(0);
+            }
+            if (id != null && nodes.containsKey(id)) ids.put(d.name(), id);
+        }
+        return withDirect("Cargo.lock", nodes, direct, ids);
+    }
+
+    /** "name", "name version" or "name version (source)" to the id "name version". */
+    private static String cargoId(String dep, Map<String, List<String>> byName) {
+        String[] parts = dep.split(" ");
+        if (parts.length >= 2) return parts[0] + " " + parts[1];
+        List<String> ids = byName.getOrDefault(Dependencies.key("cargo", parts[0]), List.of());
+        return ids.isEmpty() ? null : ids.get(0);
+    }
+
+    /** The key = value lines of each [[name]] table; lines of a [name.sub] table are stored as "sub.key". */
+    static List<Map<String, String>> tables(String text, String name) {
+        List<Map<String, String>> out = new ArrayList<>();
+        Map<String, String> current = null;
+        String sub = "";
+        StringBuilder pending = null;
+        String pendingKey = null;
+        for (String raw : text.split("\\R")) {
+            String line = PythonFiles.withoutComment(raw).strip();
+            if (pending != null) {
+                pending.append(' ').append(line);
+                if (!PythonFiles.unbalanced(pending)) {
+                    current.put(pendingKey, pending.toString());
+                    pending = null;
+                }
+                continue;
+            }
+            if (line.startsWith("[")) {
+                if (line.equals("[[" + name + "]]")) {
+                    current = new LinkedHashMap<>();
+                    out.add(current);
+                    sub = "";
+                } else if (current != null && line.startsWith("[" + name + ".") && !line.startsWith("[[")) {
+                    sub = line.substring(name.length() + 2, line.length() - 1) + ".";
+                } else {
+                    current = null;
+                }
+                continue;
+            }
+            if (current == null) continue;
+            java.util.regex.Matcher m = PythonFiles.ENTRY.matcher(line);
+            if (!m.matches()) continue;
+            String key = sub + m.group(1).replaceAll("^[\"']|[\"']$", "");
+            String value = m.group(2);
+            if (PythonFiles.unbalanced(value)) {
+                pending = new StringBuilder(value);
+                pendingKey = key;
+            } else {
+                List<String> strings = PythonFiles.strings(value);
+                current.put(key, value.startsWith("[") || value.startsWith("{") || strings.isEmpty() ? value : strings.get(0));
+            }
+        }
+        return out;
+    }
+
+    // ---------- Composer ----------
+
+    static Lock composer(String text, List<Dependencies.Dependency> direct) {
+        Object root;
+        try {
+            root = Json.parse(text);
+        } catch (RuntimeException e) {
+            return Lock.problem("composer.lock", couldNot("composer.lock", why(e), "composer.json"));
+        }
+        Map<String, Node> nodes = new LinkedHashMap<>();
+        for (String section : List.of("packages", "packages-dev")) {
+            if (!(Json.at(root, section) instanceof List<?> list)) continue;
+            for (Object p : list) {
+                String n = Json.str(p, "name");
+                if (n.isEmpty()) continue;
+                List<String> deps = new ArrayList<>();
+                if (Json.at(p, "require") instanceof Map<?, ?> req) {
+                    for (Object r : req.keySet()) {
+                        if (r.toString().contains("/")) deps.add(r.toString().toLowerCase(Locale.ROOT));   // php, ext-*, lib-* have no "/"
+                    }
+                }
+                boolean path = Json.str(p, "dist", "type").equals("path");
+                nodes.put(n.toLowerCase(Locale.ROOT), new Node(n, path ? "" : Json.str(p, "version"), deps));
+            }
+        }
+        if (nodes.isEmpty() && !(Json.at(root, "packages") instanceof List<?>)) {
+            return Lock.problem("composer.lock", couldNot("composer.lock", "it has no \"packages\" section", "composer.json"));
+        }
+        Map<String, String> ids = new LinkedHashMap<>();
+        for (Dependencies.Dependency d : direct) {
+            String id = d.name().toLowerCase(Locale.ROOT);
+            if (nodes.containsKey(id)) ids.put(d.name(), id);
+        }
+        return withDirect("composer.lock", nodes, direct, ids);
+    }
+
+    /** The lock with each direct dependency's version (when its node has one) and what they pull in. */
+    private static Lock withDirect(String file, Map<String, Node> nodes, List<Dependencies.Dependency> direct, Map<String, String> ids) {
+        Map<String, String> versions = new LinkedHashMap<>();
+        ids.forEach((name, id) -> {
+            if (!nodes.get(id).version().isEmpty()) versions.put(name, nodes.get(id).version());
+        });
+        return new Lock(file, versions, reachable(nodes, direct, ids), null);
+    }
+
     // ---------- the graph ----------
 
     /**
      * Every package reachable from the direct dependencies (directIds: manifest name to node id), except the direct
-     * nodes themselves, in the order first found. dev: reached only from dev dependencies.
+     * nodes themselves and nodes without a version (walked through, not checked), in the order first found.
+     * dev: reached only from dev dependencies.
      */
     static List<Locked> reachable(Map<String, Node> nodes, List<Dependencies.Dependency> direct, Map<String, String> directIds) {
         Set<String> directNodes = new HashSet<>(directIds.values());
@@ -170,7 +334,7 @@ final class LockFiles {
                 for (String next : n.deps()) {
                     if (!nodes.containsKey(next) || !seen.add(next)) continue;
                     queue.add(next);
-                    if (directNodes.contains(next)) continue;
+                    if (directNodes.contains(next) || nodes.get(next).version().isEmpty()) continue;
                     List<String> names = via.computeIfAbsent(next, k -> new ArrayList<>());
                     if (!names.contains(d.name())) names.add(d.name());
                     dev.merge(next, d.dev(), Boolean::logicalAnd);

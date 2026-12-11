@@ -144,4 +144,79 @@ class LockFilesTest {
         Files.writeString(dir.resolve("package.json"), "{\"dependencies\": {\"express\": \"^4.18.0\"}}");
         assertNull(Dependencies.read(dir.resolve("package.json")).lock());
     }
+
+    static final String REG = "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+
+    @Test
+    void cargoDirectFromRootEntry() {
+        String text = "version = 3\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"serde 1.0.200\",\n \"old\",\n]\n\n"
+                + "[[package]]\nname = \"old\"\nversion = \"0.3.0\"\n" + REG + "dependencies = [\"serde 0.9.0\"]\n\n"
+                + "[[package]]\nname = \"serde\"\nversion = \"0.9.0\"\n" + REG + "\n"
+                + "[[package]]\nname = \"serde\"\nversion = \"1.0.200\"\n" + REG + "checksum = \"abc\"\n";
+        LockFiles.Lock lock = LockFiles.cargo(text, "app", List.of(dep("serde", "1", false), dep("old", "0.3", false)));
+        assertEquals("Cargo.lock", lock.file());
+        assertEquals(Map.of("serde", "1.0.200", "old", "0.3.0"), lock.direct());
+        assertEquals(List.of(locked("serde", "0.9.0", List.of("old"), false)), lock.transitive());
+    }
+
+    @Test
+    void cargoWorkspaceOnlyReachable() {
+        String text = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"rand\"]\n\n"
+                + "[[package]]\nname = \"other-member\"\nversion = \"0.1.0\"\ndependencies = [\"tokio\"]\n\n"
+                + "[[package]]\nname = \"rand\"\nversion = \"0.8.5\"\n" + REG + "dependencies = [\n \"rand_core\",\n]\n\n"
+                + "[[package]]\nname = \"rand_core\"\nversion = \"0.6.4\"\n" + REG + "\n"
+                + "[[package]]\nname = \"tokio\"\nversion = \"1.0.0\"\n" + REG;
+        LockFiles.Lock lock = LockFiles.cargo(text, "app", List.of(dep("rand", "0.8", false)));
+        assertEquals(Map.of("rand", "0.8.5"), lock.direct());
+        assertEquals(List.of(locked("rand_core", "0.6.4", List.of("rand"), false)), lock.transitive());
+    }
+
+    @Test
+    void cargoWithoutRootUsesOnlyVersionAndMatchesUnderscore() {
+        String text = "[[package]]\nname = \"serde_json\"\nversion = \"1.0.1\"\n" + REG
+                + "dependencies = [\"itoa 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)\"]\n\n"
+                + "[[package]]\nname = \"itoa\"\nversion = \"1.0.0\"\n" + REG;
+        LockFiles.Lock lock = LockFiles.cargo(text, "", List.of(dep("serde-json", "1", false)));
+        assertEquals(Map.of("serde-json", "1.0.1"), lock.direct());
+        assertEquals(List.of(locked("itoa", "1.0.0", List.of("serde-json"), false)), lock.transitive());
+    }
+
+    @Test
+    void readFindsWorkspaceCargoLockAbove(@TempDir Path dir) throws Exception {
+        Path member = Files.createDirectories(dir.resolve("crates").resolve("app"));
+        Files.writeString(member.resolve("Cargo.toml"), "[package]\nname = \"app\"\n\n[dependencies]\nrand = \"0.8\"\n");
+        Files.writeString(dir.resolve("Cargo.lock"), "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"rand\"]\n\n"
+                + "[[package]]\nname = \"rand\"\nversion = \"0.8.5\"\n" + REG);
+        assertEquals(Map.of("rand", "0.8.5"), Dependencies.read(member.resolve("Cargo.toml")).lock().direct());
+    }
+
+    static final String COMPOSER = """
+            {"packages": [
+              {"name": "symfony/console", "version": "v5.4.0", "require": {"php": ">=7.2", "ext-json": "*", "symfony/string": "^5.1"}},
+              {"name": "symfony/string", "version": "v5.4.1"},
+              {"name": "my/local", "version": "dev-main", "dist": {"type": "path", "url": "../local"}, "require": {"x/y": "1"}}
+            ], "packages-dev": [
+              {"name": "phpunit/phpunit", "version": "9.6.0", "require": {"sebastian/diff": "^4", "symfony/string": "^5"}},
+              {"name": "sebastian/diff", "version": "4.0.5"}
+            ]}""";
+
+    @Test
+    void composerRequireGraph() {
+        LockFiles.Lock lock = LockFiles.composer(COMPOSER, List.of(dep("Symfony/Console", "^5.4", false), dep("phpunit/phpunit", "^9", true)));
+        assertEquals("composer.lock", lock.file());
+        assertEquals(Map.of("Symfony/Console", "v5.4.0", "phpunit/phpunit", "9.6.0"), lock.direct());
+        assertEquals(List.of(locked("symfony/string", "v5.4.1", List.of("Symfony/Console", "phpunit/phpunit"), false),
+                locked("sebastian/diff", "4.0.5", List.of("phpunit/phpunit"), true)), lock.transitive());
+    }
+
+    @Test
+    void composerPathPackageWalkedNotReported() {
+        String text = """
+                {"packages": [
+                  {"name": "my/local", "version": "dev-main", "dist": {"type": "path"}, "require": {"x/y": "1"}},
+                  {"name": "x/y", "version": "1.0.0"}], "packages-dev": []}""";
+        LockFiles.Lock lock = LockFiles.composer(text, List.of(dep("my/local", "*", false)));
+        assertEquals(Map.of(), lock.direct());
+        assertEquals(List.of(locked("x/y", "1.0.0", List.of("my/local"), false)), lock.transitive());
+    }
 }
