@@ -34,7 +34,32 @@ final class Dependencies {
     record Unmapped(Dependency dependency, String reason) {}
 
     /** repos: GitHub repo to the dependencies that come from it, in file order. */
-    record Mapping(Map<String, List<Dependency>> repos, List<Unmapped> unmapped) {
+    /**
+     * Which repo each dependency belongs to, the ones that have none, each package's warnings (deprecation and known
+     * vulnerabilities) and, when the vulnerability check could not be done, a note saying why (else null).
+     */
+    record Mapping(Map<String, List<Dependency>> repos, List<Unmapped> unmapped,
+                   Map<Dependency, List<String>> warnings, String vulnerabilityNote) {
+        Mapping(Map<String, List<Dependency>> repos, List<Unmapped> unmapped) {
+            this(repos, unmapped, Map.of(), null);
+        }
+
+        List<String> warnings(Dependency d) {
+            return warnings.getOrDefault(d, List.of());
+        }
+
+        /** The warnings of a repo's packages: "w; w", or "name: w; w | name: w" when the repo has several packages. */
+        String warningsFor(String repo) {
+            List<Dependency> deps = repos.getOrDefault(repo, List.of());
+            List<String> parts = new ArrayList<>();
+            for (Dependency d : deps) {
+                if (warnings(d).isEmpty()) continue;
+                String joined = String.join("; ", warnings(d));
+                parts.add(deps.size() > 1 ? d.name() + ": " + joined : joined);
+            }
+            return String.join(" | ", parts);
+        }
+
         int packageCount() {
             return repos.values().stream().mapToInt(List::size).sum() + unmapped.size();
         }
@@ -115,6 +140,12 @@ final class Dependencies {
     /** As map(), and calls progress with the number of lookups finished so far (from the lookup threads). */
     static Mapping map(List<Dependency> deps, List<Unmapped> unread, Function<Dependency, Resolution> resolve,
                        IntConsumer progress) throws InterruptedException {
+        return map(deps, unread, resolve, progress, new LinkedHashMap<>());
+    }
+
+    /** As map(), and puts each dependency's lookup result in facts. */
+    static Mapping map(List<Dependency> deps, List<Unmapped> unread, Function<Dependency, Resolution> resolve,
+                       IntConsumer progress, Map<Dependency, Resolution> facts) throws InterruptedException {
         ExecutorService pool = Executors.newFixedThreadPool(PARALLEL);
         AtomicInteger finished = new AtomicInteger();
         try {
@@ -138,6 +169,7 @@ final class Dependencies {
                 } catch (ExecutionException e) {
                     r = Resolution.none("lookup error: " + e.getCause().getMessage());
                 }
+                facts.put(deps.get(i), r);
                 if (r.repo() != null) repos.computeIfAbsent(r.repo(), k -> new ArrayList<>()).add(deps.get(i));
                 else unmapped.add(new Unmapped(deps.get(i), r.reason()));
             }
@@ -230,6 +262,8 @@ final class Dependencies {
             case "pub" -> new PubDev()::resolve;
             default -> new MavenCentral()::resolve;
         };
-        return map(p.deps(), p.unread(), resolve, progress);
+        Map<Dependency, Resolution> facts = new LinkedHashMap<>();
+        Mapping m = map(p.deps(), p.unread(), resolve, progress, facts);
+        return Vulnerabilities.annotate(p.ecosystem(), m, facts, new Vulnerabilities());
     }
 }

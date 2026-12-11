@@ -8,7 +8,9 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
@@ -147,5 +149,136 @@ class VulnerabilitiesTest {
         for (String eco : new String[] {"maven", "nuget", "go", "pypi", "npm", "packagist", "pub", "cargo", "rubygems"}) {
             pinned(eco, "", null);
         }
+    }
+    // --- warnings on a mapping ---
+
+    private static Dependencies.Dependency dep(String name, String spec) {
+        return new Dependencies.Dependency(name, spec, false);
+    }
+
+    private static Dependencies.Mapping mapped(Map<Dependencies.Dependency, Dependencies.Resolution> facts) {
+        Map<String, List<Dependencies.Dependency>> repos = new LinkedHashMap<>();
+        List<Dependencies.Unmapped> unmapped = new ArrayList<>();
+        facts.forEach((d, r) -> {
+            if (r.repo() != null) repos.computeIfAbsent(r.repo(), k -> new ArrayList<>()).add(d);
+            else unmapped.add(new Dependencies.Unmapped(d, r.reason()));
+        });
+        return new Dependencies.Mapping(repos, unmapped);
+    }
+
+    /** Answers each query with "ID-<name>-<version>", or nothing when the version is "clean". */
+    private static String perQuery(String body) {
+        StringBuilder sb = new StringBuilder("{\"results\": [");
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\"name\": \"([^\"]+)\"[^}]*}, \"version\": \"([^\"]+)\"").matcher(body);
+        boolean first = true;
+        while (m.find()) {
+            if (!first) sb.append(", ");
+            first = false;
+            sb.append(m.group(2).equals("clean") ? "{}" : "{\"vulns\": [{\"id\": \"ID-" + m.group(1) + "-" + m.group(2) + "\"}]}");
+        }
+        return sb.append("]}").toString();
+    }
+
+    @Test
+    void deprecationBecomesWarning() throws Exception {
+        Vulnerabilities v = osv(VulnerabilitiesTest::perQuery);
+        Dependencies.Dependency request = dep("request", "^2.88.0");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = new LinkedHashMap<>();
+        facts.put(request, Dependencies.Resolution.repo("request/request").with("clean", "deprecated: use got"));
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts, v);
+        assertEquals(List.of("deprecated: use got"), m.warnings(request));
+        assertEquals(null, m.vulnerabilityNote());
+    }
+
+    @Test
+    void pinnedAndNewestWarnings() throws Exception {
+        Vulnerabilities v = osv(VulnerabilitiesTest::perQuery);
+        Dependencies.Dependency lodash = dep("lodash", "4.17.15");
+        Dependencies.Dependency ranged = dep("ranged", "^1.0.0");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = new LinkedHashMap<>();
+        facts.put(lodash, Dependencies.Resolution.repo("lodash/lodash").with("4.17.21", null));
+        facts.put(ranged, Dependencies.Resolution.repo("o/ranged").with("1.2.0", null));
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts, v);
+        assertEquals(List.of("1 known vulnerability in pinned 4.17.15: ID-lodash-4.17.15",
+                "1 vulnerability unfixed in the newest release 4.17.21: ID-lodash-4.17.21"), m.warnings(lodash));
+        assertEquals(List.of("1 vulnerability unfixed in the newest release 1.2.0: ID-ranged-1.2.0"), m.warnings(ranged));
+    }
+
+    @Test
+    void pluralAndCleanVersions() throws Exception {
+        Vulnerabilities v = osv(b -> "{\"results\": [{\"vulns\": [{\"id\": \"A-1\"}, {\"id\": \"B-2\"}]}, {}]}");
+        Dependencies.Dependency d = dep("x", "1.0.0");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = Map.of(d,
+                Dependencies.Resolution.repo("o/x").with("2.0.0", null));
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts, v);
+        assertEquals(List.of("2 known vulnerabilities in pinned 1.0.0: A-1, B-2"), m.warnings(d));
+    }
+
+    @Test
+    void pinnedEqualsNewestShowsOnce() throws Exception {
+        Vulnerabilities v = osv(VulnerabilitiesTest::perQuery);
+        Dependencies.Dependency d = dep("a/b", "v1.2.3");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = Map.of(d,
+                Dependencies.Resolution.repo("o/b").with("1.2.3", null));
+        Dependencies.Mapping m = Vulnerabilities.annotate("packagist", mapped(facts), facts, v);
+        assertEquals(List.of("1 known vulnerability in pinned v1.2.3: ID-a/b-v1.2.3"), m.warnings(d));
+        assertEquals(1, bodies.get(0).split("\\{\"package\"", -1).length - 1);
+    }
+
+    @Test
+    void unmappedPackagesGetWarnings() throws Exception {
+        Vulnerabilities v = osv(VulnerabilitiesTest::perQuery);
+        Dependencies.Dependency d = dep("gone", "1.0.0");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = Map.of(d,
+                Dependencies.Resolution.none("no repository listed").with(null, "deprecated: gone"));
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", mapped(facts), facts, v);
+        assertEquals(List.of("deprecated: gone", "1 known vulnerability in pinned 1.0.0: ID-gone-1.0.0"), m.warnings(d));
+        assertEquals(1, m.unmapped().size());
+    }
+
+    @Test
+    void osvFailureBecomesNote() throws Exception {
+        Vulnerabilities v = osv(b -> "500");
+        Dependencies.Dependency d = dep("request", "2.88.0");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = Map.of(d,
+                Dependencies.Resolution.repo("request/request").with("2.88.2", "deprecated: old"));
+        Dependencies.Mapping before = mapped(facts);
+        Dependencies.Mapping m = Vulnerabilities.annotate("npm", before, facts, v);
+        assertEquals("vulnerability check failed: OSV.dev answered 500", m.vulnerabilityNote());
+        assertEquals(List.of("deprecated: old"), m.warnings(d));
+        assertEquals(before.repos(), m.repos());
+        assertEquals(before.unmapped(), m.unmapped());
+        assertTrue(!m.vulnerabilityNote().contains("error: "));
+    }
+
+    @Test
+    void noVersionsNoQuery() throws Exception {
+        Vulnerabilities v = osv(VulnerabilitiesTest::perQuery);
+        Dependencies.Dependency d = dep("github.com/o/r", "");
+        Map<Dependencies.Dependency, Dependencies.Resolution> facts = Map.of(d, Dependencies.Resolution.repo("o/r"));
+        Dependencies.Mapping m = Vulnerabilities.annotate("go", mapped(facts), facts, v);
+        assertEquals(List.of(), m.warnings(d));
+        assertEquals(List.of(), bodies);
+        assertEquals(null, m.vulnerabilityNote());
+    }
+
+    @Test
+    void warningsForRepoPerPackage() {
+        Dependencies.Dependency core = dep("@babel/core", "^7");
+        Dependencies.Dependency parser = dep("@babel/parser", "^7");
+        Dependencies.Dependency solo = dep("solo", "^1");
+        Map<String, List<Dependencies.Dependency>> repos = new LinkedHashMap<>();
+        repos.put("babel/babel", List.of(core, parser));
+        repos.put("o/solo", List.of(solo));
+        repos.put("o/quiet", List.of(dep("quiet", "1")));
+        Dependencies.Mapping m = new Dependencies.Mapping(repos, List.of(),
+                Map.of(core, List.of("deprecated: x", "1 vulnerability unfixed in the newest release 7.1.0: A-1"),
+                        parser, List.of("deprecated: y"), solo, List.of("discontinued")), null);
+        assertEquals("@babel/core: deprecated: x; 1 vulnerability unfixed in the newest release 7.1.0: A-1 | @babel/parser: deprecated: y",
+                m.warningsFor("babel/babel"));
+        assertEquals("discontinued", m.warningsFor("o/solo"));
+        assertEquals("", m.warningsFor("o/quiet"));
+        assertEquals("", m.warningsFor("not/there"));
     }
 }
