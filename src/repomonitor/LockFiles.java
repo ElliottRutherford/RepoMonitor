@@ -59,6 +59,14 @@ final class LockFiles {
                 Path p = dir.resolve("composer.lock");
                 return Files.isRegularFile(p) ? read(p, name, text -> composer(text, parsed.deps())) : null;
             }
+            case "gemfile" -> {
+                Path p = dir.resolve(name + ".lock");
+                return Files.isRegularFile(p) ? read(p, name, text -> gemfile(text, parsed.deps())) : null;
+            }
+            case "pubspec.yaml" -> {
+                Path p = dir.resolve("pubspec.lock");
+                return Files.isRegularFile(p) ? read(p, name, text -> pubspec(text, parsed.deps())) : null;
+            }
             default -> {
                 return null;
             }
@@ -301,6 +309,83 @@ final class LockFiles {
             if (nodes.containsKey(id)) ids.put(d.name(), id);
         }
         return withDirect("composer.lock", nodes, direct, ids);
+    }
+
+    // ---------- Gemfile.lock ----------
+
+    private static final java.util.regex.Pattern GEM_SPEC = java.util.regex.Pattern.compile("^ {4}(\\S+) \\(([^)]+)\\)$");
+    private static final java.util.regex.Pattern GEM_DEP = java.util.regex.Pattern.compile("^ {6}(\\S+)( \\(.*\\))?$");
+
+    static Lock gemfile(String text, List<Dependencies.Dependency> direct) {
+        Map<String, String> versions = new LinkedHashMap<>();   // gem to version ("" = from git or a path)
+        Map<String, List<String>> deps = new LinkedHashMap<>();
+        String section = "";
+        String gem = null;
+        for (String line : text.split("\\R")) {
+            if (!line.isEmpty() && !line.startsWith(" ")) {
+                section = line.strip();
+                gem = null;
+                continue;
+            }
+            if (!section.equals("GEM") && !section.equals("GIT") && !section.equals("PATH")) continue;
+            java.util.regex.Matcher spec = GEM_SPEC.matcher(line);
+            java.util.regex.Matcher dep = GEM_DEP.matcher(line);
+            if (spec.matches()) {
+                gem = spec.group(1);
+                // a platform build such as 1.16.0-x86_64-linux is the gem's 1.16.0; RubyGems pre-releases use "." not "-"
+                versions.putIfAbsent(gem, section.equals("GEM") ? spec.group(2).replaceFirst("-.*$", "") : "");
+                deps.putIfAbsent(gem, new ArrayList<>());
+            } else if (dep.matches() && gem != null && !deps.get(gem).contains(dep.group(1))) {
+                deps.get(gem).add(dep.group(1));
+            }
+        }
+        if (versions.isEmpty()) return Lock.problem("Gemfile.lock", couldNot("Gemfile.lock", "it lists no gems", "Gemfile"));
+        Map<String, Node> nodes = new LinkedHashMap<>();
+        versions.forEach((g, v) -> nodes.put(g, new Node(g, v, deps.get(g))));
+        Map<String, String> ids = new LinkedHashMap<>();
+        for (Dependencies.Dependency d : direct) if (nodes.containsKey(d.name())) ids.put(d.name(), d.name());
+        return withDirect("Gemfile.lock", nodes, direct, ids);
+    }
+
+    // ---------- pubspec.lock ----------
+
+    static Lock pubspec(String text, List<Dependencies.Dependency> direct) {
+        record Entry(String dependency, String source, String version) {}
+        Map<String, Entry> entries = new LinkedHashMap<>();
+        boolean inPackages = false;
+        String pkg = null;
+        Map<String, String> fields = new LinkedHashMap<>();
+        List<String> lines = new ArrayList<>(List.of(text.split("\\R")));
+        lines.add("end:");
+        for (String line : lines) {
+            if (line.isBlank() || line.strip().startsWith("#")) continue;
+            int indent = line.length() - line.stripLeading().length();
+            if (indent <= 2 && pkg != null) {
+                entries.put(pkg, new Entry(fields.getOrDefault("dependency", ""), fields.getOrDefault("source", ""),
+                        fields.getOrDefault("version", "")));
+                pkg = null;
+                fields.clear();
+            }
+            if (indent == 0) inPackages = line.strip().equals("packages:");
+            else if (inPackages && indent == 2 && line.strip().endsWith(":")) pkg = line.strip().replaceFirst(":$", "");
+            else if (pkg != null && indent == 4 && line.contains(":")) {
+                String key = line.strip().substring(0, line.strip().indexOf(':'));
+                fields.put(key, line.substring(line.indexOf(':') + 1).strip().replaceAll("^\"|\"$", ""));
+            }
+        }
+        if (entries.isEmpty()) return Lock.problem("pubspec.lock", couldNot("pubspec.lock", "it lists no packages", "pubspec.yaml"));
+        Map<String, String> versions = new LinkedHashMap<>();
+        for (Dependencies.Dependency d : direct) {
+            Entry e = entries.get(d.name());
+            if (e != null && e.source().equals("hosted") && !e.version().isEmpty()) versions.put(d.name(), e.version());
+        }
+        List<Locked> transitive = new ArrayList<>();   // pubspec.lock doesn't record who needs whom
+        entries.forEach((n, e) -> {
+            if (e.source().equals("hosted") && !e.version().isEmpty() && !e.dependency().startsWith("direct") && !versions.containsKey(n)) {
+                transitive.add(new Locked(n, e.version(), List.of(), false));
+            }
+        });
+        return new Lock("pubspec.lock", versions, transitive, null);
     }
 
     /** The lock with each direct dependency's version (when its node has one) and what they pull in. */
