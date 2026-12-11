@@ -221,6 +221,20 @@ final class LockFiles {
             return Lock.problem("pnpm-lock.yaml", couldNot("pnpm-lock.yaml", "it has no entry for " + importer, "package.json"));
         }
         Map<String, Node> nodes = new LinkedHashMap<>();
+        if (root.get("importers") instanceof Map<?, ?> importers) {   // workspace projects, reached through link: (walked, not checked)
+            importers.forEach((path, v) -> {
+                List<String> deps = new ArrayList<>();
+                for (String section : List.of("dependencies", "devDependencies", "optionalDependencies")) {
+                    if (v instanceof Map<?, ?> m && m.get(section) instanceof Map<?, ?> d) {
+                        d.forEach((name, e) -> {
+                            String to = pnpmId(name.toString(), pnpmVersion(e), path.toString());
+                            if (to != null) deps.add(to);
+                        });
+                    }
+                }
+                nodes.put("importer:" + path, new Node(path.toString(), "", deps));
+            });
+        }
         Object graph = root.get("snapshots") instanceof Map<?, ?> snapshots ? snapshots : root.get("packages");   // v9 : v6
         if (graph instanceof Map<?, ?> entries) {
             entries.forEach((k, v) -> {
@@ -229,7 +243,7 @@ final class LockFiles {
                 for (String section : List.of("dependencies", "optionalDependencies")) {
                     if (v instanceof Map<?, ?> m && m.get(section) instanceof Map<?, ?> d) {
                         d.forEach((name, version) -> {
-                            String to = pnpmId(name.toString(), version.toString());
+                            String to = pnpmId(name.toString(), version.toString(), null);
                             if (to != null) deps.add(to);
                         });
                     }
@@ -243,9 +257,7 @@ final class LockFiles {
         for (Dependencies.Dependency d : direct) {
             for (String section : List.of("dependencies", "devDependencies", "optionalDependencies")) {
                 if (own.get(section) instanceof Map<?, ?> m && m.get(d.name()) != null) {
-                    Object entry = m.get(d.name());
-                    String version = entry instanceof Map<?, ?> e ? String.valueOf(e.get("version")) : entry.toString();
-                    String id = pnpmId(d.name(), version);
+                    String id = pnpmId(d.name(), pnpmVersion(m.get(d.name())), importer);
                     if (id != null && nodes.containsKey(id)) ids.put(d.name(), id);
                 }
             }
@@ -261,10 +273,22 @@ final class LockFiles {
         return slash > 0 ? k.substring(0, slash) + "@" + k.substring(slash + 1) : k;
     }
 
-    /** A dependency's node id: "name@version(peers)", or an alias's target ("real@version"); null for link: and file:. */
-    private static String pnpmId(String name, String version) {
-        if (version.startsWith("link:") || version.startsWith("file:")) return null;
-        if (version.matches("\\d.*")) return name + "@" + version;
+    /** An importer's dependency entry: {specifier, version} (v6, v9) or the bare version (v5). */
+    private static String pnpmVersion(Object entry) {
+        return entry instanceof Map<?, ?> e ? String.valueOf(e.get("version")) : String.valueOf(entry);
+    }
+
+    /**
+     * A dependency's node id: "name@version(peers)", an alias's target ("real@version"), "name@file:path" for a local
+     * package, or "importer:path" for a link: to a workspace project (from is the linking importer; null: not followed).
+     */
+    private static String pnpmId(String name, String version, String from) {
+        if (version.startsWith("link:")) {
+            if (from == null) return null;
+            String path = java.nio.file.Path.of(from).resolve(version.substring(5)).normalize().toString().replace('\\', '/');
+            return "importer:" + (path.isEmpty() ? "." : path);
+        }
+        if (version.startsWith("file:") || version.matches("\\d.*")) return name + "@" + version;
         return pnpmKey(version);   // "string-width@4.2.3" (an alias) or "/name@1.0.0" (v6)
     }
 
@@ -276,11 +300,14 @@ final class LockFiles {
         Map<String, Object> root = new LinkedHashMap<>();
         ArrayDeque<Object[]> stack = new ArrayDeque<>();   // {indent, map}
         stack.push(new Object[]{-1, root});
+        int block = -1;   // the indent of a key whose value is a block scalar (|-, >): its deeper lines are its text
         for (String raw : text.split("\\R")) {
             String line = raw.stripTrailing();
             String t = line.stripLeading();
-            if (t.isEmpty() || t.startsWith("#") || t.startsWith("- ") || t.equals("-")) continue;
             int indent = line.length() - t.length();
+            if (block >= 0 && (t.isEmpty() || indent > block)) continue;
+            block = -1;
+            if (t.isEmpty() || t.startsWith("#") || t.startsWith("- ") || t.equals("-")) continue;
             String key;
             String rest;
             if (t.startsWith("\"") || t.startsWith("'")) {
@@ -299,6 +326,7 @@ final class LockFiles {
             while ((int) stack.peek()[0] >= indent) stack.pop();
             @SuppressWarnings("unchecked") Map<String, Object> parent = (Map<String, Object>) stack.peek()[1];
             String value = rest.strip();
+            if (value.matches("[|>][-+0-9]*")) block = indent;
             if (value.isEmpty()) {
                 Map<String, Object> child = new LinkedHashMap<>();
                 parent.put(key, child);
@@ -337,7 +365,7 @@ final class LockFiles {
         } else {
             String id = null;
             String section = "";
-            String resolved = "";
+            Map<String, String> resolvedOf = new LinkedHashMap<>();
             for (String raw : text.split("\\R")) {
                 String line = raw.stripTrailing();
                 String t = line.strip();
@@ -352,26 +380,23 @@ final class LockFiles {
                     nodes.put(id, new Node(yarnName(id), "", new ArrayList<>()));
                     edges.put(id, new ArrayList<>());
                     section = "";
-                    resolved = "";
                 } else if (id != null && indent == 2) {
                     section = t.endsWith(":") ? t.substring(0, t.length() - 1) : "";
-                    if (t.startsWith("resolved ")) resolved = unquote(t.substring(9).strip());
-                    if (t.startsWith("version ")) {
-                        String version = unquote(t.substring(8).strip());
-                        String range = id.substring(id.indexOf('@', 1) + 1);
-                        boolean registry = !range.matches("(file|link|git|github|http|https|workspace|portal|patch)[:+].*")
-                                && (resolved.isEmpty() || resolved.startsWith("http"));
-                        nodes.put(id, new Node(nodes.get(id).name(), registry ? version : "", nodes.get(id).deps()));
-                    }
+                    if (t.startsWith("resolved ")) resolvedOf.put(id, unquote(t.substring(9).strip()));
+                    if (t.startsWith("version ")) nodes.put(id, new Node(nodes.get(id).name(), unquote(t.substring(8).strip()), nodes.get(id).deps()));
                 } else if (id != null && indent == 4 && (section.equals("dependencies") || section.equals("optionalDependencies"))) {
                     String name = t.startsWith("\"") ? t.substring(1, t.indexOf('"', 1)) : t.split("\\s+")[0];
                     String range = unquote(t.substring(t.startsWith("\"") ? t.indexOf('"', 1) + 1 : name.length()).strip());
                     edges.get(id).add(new String[]{name, range});
                 }
             }
-            // "resolved" can come after "version": a git or file source found late still mustn't be checked
+            // only registry packages are checked: a registry tarball's URL has "/-/" (git, codeload, file: and link: don't)
             for (Map.Entry<String, Node> n : new ArrayList<>(nodes.entrySet())) {
-                if (!n.getValue().version().matches("\\d.*")) nodes.put(n.getKey(), new Node(n.getValue().name(), "", n.getValue().deps()));
+                String range = n.getKey().substring(n.getKey().indexOf('@', 1) + 1);
+                String resolved = resolvedOf.getOrDefault(n.getKey(), "");
+                boolean registry = !range.matches("(file|link|git|github|http|https|workspace|portal|patch)[:+].*|[^@][^:]*/.*")
+                        && (resolved.isEmpty() || resolved.contains("/-/")) && n.getValue().version().matches("\\d.*");
+                if (!registry) nodes.put(n.getKey(), new Node(n.getValue().name(), "", n.getValue().deps()));
             }
         }
         if (nodes.isEmpty()) return Lock.problem("yarn.lock", couldNot("yarn.lock", "it lists no packages", "package.json"));
@@ -667,14 +692,16 @@ final class LockFiles {
         for (Map<String, String> p : packages) {
             String n = p.getOrDefault("name", "");
             if (n.isEmpty()) continue;
+            String source = p.getOrDefault("source", "");
+            boolean project = source.matches(".*\\b(editable|virtual)\\s*=\\s*\"\\.\".*");
             List<String> deps = new ArrayList<>();
             p.forEach((k, v) -> {
-                if (k.equals("dependencies") || k.startsWith("optional-dependencies.") || k.startsWith("dev-dependencies.")) {
+                // a dependency's dev groups aren't installed with it: only the project's own count
+                if (k.equals("dependencies") || k.startsWith("optional-dependencies.") || project && k.startsWith("dev-dependencies.")) {
                     deps.addAll(uvEdges(v, byName));
                 }
             });
-            String source = p.getOrDefault("source", "");
-            if (source.matches(".*\\b(editable|virtual)\\s*=\\s*\"\\.\".*")) rootEdges = deps;   // the project itself
+            if (project) rootEdges = deps;
             nodes.put(PythonFiles.normalize(n) + " " + p.getOrDefault("version", ""),
                     new Node(n, source.contains("registry") ? p.getOrDefault("version", "") : "", deps));
         }

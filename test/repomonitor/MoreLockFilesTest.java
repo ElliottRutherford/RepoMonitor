@@ -487,4 +487,102 @@ class MoreLockFilesTest {
         Files.writeString(dir.resolve("uv.lock"), UV);
         assertNull(Dependencies.read(dir.resolve("pyproject.toml")).lock());
     }
+
+    @Test
+    void pnpmLinkAndFileAreWalked() {
+        String v9 = """
+                lockfileVersion: '9.0'
+                importers:
+                  packages/web:
+                    dependencies:
+                      mine:
+                        specifier: workspace:*
+                        version: link:../mine
+                      local:
+                        specifier: file:packages/local
+                        version: file:packages/local
+                  packages/mine:
+                    dependencies:
+                      qs:
+                        specifier: 6.5.2
+                        version: 6.5.2
+                snapshots:
+                  local@file:packages/local:
+                    dependencies:
+                      left-pad: 1.3.0
+                  left-pad@1.3.0: {}
+                  qs@6.5.2: {}
+                """;
+        LockFiles.Lock lock = LockFiles.pnpm(v9, "packages/web", List.of(dep("mine", "workspace:*", false), dep("local", "file:packages/local", false)));
+        assertEquals(Map.of(), lock.direct());
+        assertEquals(List.of(locked("qs", "6.5.2", List.of("mine"), false), locked("left-pad", "1.3.0", List.of("local"), false)),
+                lock.transitive());
+    }
+
+    @Test
+    void pnpmBlockScalarDoesNotBreakTheLock() {
+        String v9 = """
+                lockfileVersion: '9.0'
+                importers:
+                  .:
+                    dependencies:
+                      request:
+                        specifier: 2.88.0
+                        version: 2.88.0
+                packages:
+                  request@2.88.0:
+                    resolution: {integrity: sha512-x}
+                    deprecated: |-
+                      request has been deprecated:
+                      see https://github.com/request/request/issues/3142
+                snapshots:
+                  request@2.88.0:
+                    dependencies:
+                      qs: 6.5.3
+                  qs@6.5.3: {}
+                """;
+        LockFiles.Lock lock = LockFiles.read("pnpm-lock.yaml", "package.json", t -> LockFiles.pnpm(t, ".", List.of(dep("request", "2.88.0", false))), v9);
+        assertNull(lock.note());
+        assertEquals(List.of(locked("qs", "6.5.3", List.of("request"), false)), lock.transitive());
+    }
+
+    @Test
+    void uvDevGroupsOnlyFromTheProject() {
+        String text = UV.replace("""
+                [[package]]
+                name = "idna"
+                version = "3.10"
+                source = { registry = "https://pypi.org/simple" }
+                """, """
+                [[package]]
+                name = "idna"
+                version = "3.10"
+                source = { registry = "https://pypi.org/simple" }
+
+                [package.dev-dependencies]
+                test = [
+                    { name = "pytest" },
+                ]
+                """);
+        LockFiles.Lock lock = LockFiles.uv(text, List.of(dep("anyio", ">=4", false)));
+        assertEquals(List.of("idna", "sniffio"), lock.transitive().stream().map(LockFiles.Locked::name).toList());
+    }
+
+    @Test
+    void yarnV1GitSourcesAreNotChecked() {
+        String text = """
+                # yarn lockfile v1
+
+
+                foo@^1.0.0:
+                  version "1.0.0"
+                  resolved "git+https://github.com/o/foo.git#abc"
+
+                bar@o/bar#1a2b3c:
+                  version "9.9.9"
+                  resolved "https://codeload.github.com/o/bar/tar.gz/1a2b3c"
+                """;
+        LockFiles.Lock lock = LockFiles.yarn(text, List.of(dep("foo", "^1.0.0", false), dep("bar", "o/bar#1a2b3c", false)));
+        assertEquals(Map.of(), lock.direct());
+    }
 }
