@@ -285,13 +285,22 @@ class MainTest {
                 checked("o/quiet", 10, null)), 0, null);
         String md = Main.markdown("package.json", report, 6, warned(), null);
         assertTrue(md.contains("| Status | Repository | Dependency | Last upkeep | Warnings | Note |"), md);
-        assertTrue(md.contains("deprecated: use \\| es-toolkit<br>2 known vulnerabilities in pinned 4.17.15: "
+        assertTrue(md.contains("`deprecated: use \\| es-toolkit`<br>2 known vulnerabilities in pinned 4.17.15: "
                 + "[GHSA-35jh-r3h4-6jhm](https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm), "
                 + "[CVE-2021-23337](https://osv.dev/vulnerability/CVE-2021-23337) |"), md);
-        assertTrue(md.contains("- `gone`: no repository listed (discontinued)"), md);
+        assertTrue(md.contains("- `gone`: no repository listed (`discontinued`)"), md);
         Dependencies.Mapping failed = new Dependencies.Mapping(warned().repos(), List.of(), Map.of(),
                 "vulnerability check failed: OSV.dev answered 503");
         String md2 = Main.markdown("package.json", report, 6, failed, null);
         assertTrue(md2.contains("Vulnerability check failed: OSV.dev answered 503.\n"), md2);
+    }
+    @Test
+    void markdownDeprecationTextCannotMentionOrLink() {
+        Dependencies.Dependency d = dep("old", false);
+        Dependencies.Mapping m = new Dependencies.Mapping(Map.of("o/old", List.of(d)), List.of(),
+                Map.of(d, List.of("deprecated: use @babel/core, see #12 and ![x](http://t/x) `now` | <b>")), null);
+        Checker.Report report = new Checker.Report(List.of(checked("o/old", 10, null)), 0, null);
+        String md = Main.markdown("package.json", report, 6, m, null);
+        assertTrue(md.contains("| `deprecated: use @babel/core, see #12 and ![x](http://t/x) 'now' \\| <b>` |"), md);
     }
 }

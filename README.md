@@ -144,8 +144,8 @@ Next to each dependency, a **Warnings** column (desktop app and CI comment) or a
   (`moved to com.mysql:mysql-connector-j`). PyPI, crates.io, RubyGems, NuGet and Go have no such flag here.
 - **Known vulnerabilities** from [OSV.dev](https://osv.dev), asked once per run for all packages:
   - in the version your build file pins exactly (`2 known vulnerabilities in pinned 4.17.15: GHSA-…, CVE-…`):
-    a plain version in Maven, Gradle, .NET and Go, `==` in Python, a bare version in npm, Composer and Dart,
-    `=1.2.3` in Cargo, `= 1.2.3` or a bare version in Ruby. Ranges such as `^4.17.0` aren't guessed at.
+    a plain version in Maven, Gradle, .NET and Go, `==` in Python, a full `1.2.3` in npm, a bare version in Composer and Dart,
+    `=1.2.3` in Cargo (all three parts), `= 1.2.3` or a bare version in Ruby. Ranges such as `^4.17.0` aren't guessed at.
   - in the package's newest release (`1 vulnerability unfixed in the newest release 2.88.2: GHSA-…`), for every
     package but Go modules. Shown once when that is the version you pin.
 

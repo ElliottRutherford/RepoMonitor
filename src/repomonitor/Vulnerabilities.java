@@ -143,6 +143,8 @@ final class Vulnerabilities {
             default -> s;   // npm, Composer, pub: a bare version (Composer may write v1.2.3)
         };
         if (v == null) return null;
+        // npm and Cargo read 4.17 as a range (4.17.x); only a full major.minor.patch is exact there
+        if ((ecosystem.equals("npm") || ecosystem.equals("cargo")) && !v.matches("\\d+\\.\\d+\\.\\d+([-+].*)?")) return null;
         String plain = ecosystem.equals("go") || ecosystem.equals("packagist") ? v.replaceFirst("^v(?=\\d)", "") : v;
         return VERSION.matcher(plain).matches() ? v : null;
     }

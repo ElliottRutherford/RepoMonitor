@@ -446,7 +446,8 @@ public class Main {
     /** One warning as Markdown, each vulnerability ID linked to its OSV.dev page. */
     private static String mdWarning(String warning) {
         java.util.regex.Matcher v = VULNERABILITIES.matcher(warning);
-        if (!v.matches()) return cell(warning);
+        // registry text in a code span: an @name, #123 or image link in it must not ping, link or load anything
+        if (!v.matches()) return "`" + warning.replace('`', '\'').replace("|", "\\|").replaceAll("\\s*\\R\\s*", " ").strip() + "`";
         List<String> links = new ArrayList<>();
         for (String id : v.group(2).split(", ")) {
             String safe = id.replaceAll("[^A-Za-z0-9._:-]", "");

@@ -281,4 +281,13 @@ class VulnerabilitiesTest {
         assertEquals("", m.warningsFor("o/quiet"));
         assertEquals("", m.warningsFor("not/there"));
     }
+    @Test
+    void partialVersionsAreRangesInNpmAndCargo() {
+        pinned("npm", "4.17", null);       // npm reads it as 4.17.x
+        pinned("npm", "4", null);
+        pinned("cargo", "=1.2", null);     // Cargo reads it as >=1.2.0, <1.3.0
+        pinned("cargo", "=1.2.3", "1.2.3");
+        pinned("pypi", "==2.0", "2.0");    // exact in Python, Maven, Composer and Ruby
+        pinned("maven", "13.0", "13.0");
+    }
 }
