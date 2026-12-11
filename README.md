@@ -1,5 +1,8 @@
 # Repo Health Monitor
 
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Repo%20Health%20Monitor-2ea44f?logo=github)](https://github.com/marketplace/actions/repo-health-monitor-dependency-check)
+[![Latest release](https://img.shields.io/github/v/release/ElliottRutherford/RepoMonitor)](https://github.com/ElliottRutherford/RepoMonitor/releases/latest)
+
 Flags GitHub repos that nobody has looked after in N months (default 6) and asks Claude whether each
 stale one looks abandoned, finished, or slow-moving. Point it at your project's build file and it tells you
 which dependencies come from repos nobody maintains anymore, in a desktop app, on the command line, or on
@@ -242,6 +245,7 @@ Exit codes: `0` all good, `1` something to look at (by default: any repo stale o
 with `--fail-on changes`: something got worse since the last run), `2` bad arguments or no token.
 
 ## Use it in your repo's CI (GitHub Action)
+It's on the GitHub Marketplace as [Repo Health Monitor dependency check](https://github.com/marketplace/actions/repo-health-monitor-dependency-check).
 Check your own project's dependencies on every pull request and every week. Add
 `.github/workflows/dependency-health.yml` to your repo:
 
