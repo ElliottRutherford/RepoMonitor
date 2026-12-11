@@ -53,7 +53,7 @@ final class NpmRegistry {
             String aliased = spec.substring(4);
             int at = aliased.lastIndexOf('@');
             name = at > 0 ? aliased.substring(0, at) : aliased;
-        } else if (spec.contains("/") || spec.contains(":")) {   // version ranges never contain these
+        } else if (!spec.startsWith("catalog:") && (spec.contains("/") || spec.contains(":"))) {   // ranges never contain these; a pnpm catalog holds a range
             String repo = repoFromUrl(spec);
             return repo != null ? Resolution.repo(repo) : Resolution.none(NON_REGISTRY);
         }

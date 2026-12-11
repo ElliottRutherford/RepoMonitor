@@ -42,7 +42,17 @@ final class LockFiles {
                     Path p = dir.resolve(lock);
                     if (Files.isRegularFile(p)) return read(p, name, text -> npm(text, parsed.deps(), lock));
                 }
-                return notYet(dir, name, "yarn.lock", "pnpm-lock.yaml");
+                Path at = dir;
+                for (int up = 0; up <= 3 && at != null; up++, at = at.getParent()) {   // pnpm and Yarn workspaces lock at the root
+                    Path pnpm = at.resolve("pnpm-lock.yaml");
+                    if (Files.isRegularFile(pnpm)) {
+                        String importer = at.relativize(dir).toString().replace('\\', '/');
+                        return read(pnpm, name, text -> pnpm(text, importer.isEmpty() ? "." : importer, parsed.deps()));
+                    }
+                    Path yarn = at.resolve("yarn.lock");
+                    if (Files.isRegularFile(yarn)) return read(yarn, name, text -> yarn(text, parsed.deps()));
+                }
+                return null;
             }
             case "cargo.toml" -> {
                 Path at = dir;
@@ -70,8 +80,13 @@ final class LockFiles {
             case "pyproject.toml" -> {
                 Path p = dir.resolve("poetry.lock");
                 boolean poetry = Files.readString(manifest, StandardCharsets.UTF_8).lines().anyMatch(l -> l.strip().startsWith("[tool.poetry"));
-                if (poetry && Files.isRegularFile(p)) return read(p, name, text -> poetry(text, parsed.deps()));
-                return notYet(dir, name, "uv.lock");
+                if (poetry) return Files.isRegularFile(p) ? read(p, name, text -> poetry(text, parsed.deps())) : null;
+                Path at = dir;
+                for (int up = 0; up <= 3 && at != null; up++, at = at.getParent()) {   // a uv workspace locks at its root
+                    Path uv = at.resolve("uv.lock");
+                    if (Files.isRegularFile(uv)) return read(uv, name, text -> uv(text, parsed.deps()));
+                }
+                return null;
             }
             case "pipfile" -> {
                 Path p = dir.resolve(name + ".lock");
@@ -108,13 +123,6 @@ final class LockFiles {
         } catch (RuntimeException e) {
             return Lock.problem(file, couldNot(file, why(e), manifest));
         }
-    }
-
-    private static Lock notYet(Path dir, String manifest, String... files) {
-        for (String f : files) {
-            if (Files.isRegularFile(dir.resolve(f))) return Lock.problem(f, f + " isn't read yet; versions from " + manifest);
-        }
-        return null;
     }
 
     static String couldNot(String file, String why, String manifest) {

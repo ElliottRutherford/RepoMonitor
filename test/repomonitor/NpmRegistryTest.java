@@ -152,6 +152,14 @@ class NpmRegistryTest {
     }
 
     @Test
+    void pnpmCatalogSpecIsARegistryPackage() throws Exception {
+        NpmRegistry npm = fakeRegistry();
+        Dependencies.Mapping m = npm.map(List.of(dep("express", "catalog:", false), dep("@babel/core", "catalog:prod", true)));
+        assertEquals(List.of("expressjs/express", "babel/babel"), List.copyOf(m.repos().keySet()));
+        assertTrue(m.unmapped().isEmpty(), m.unmapped().toString());
+    }
+
+    @Test
     void unreachableRegistryMapsNothingAndThrowsNothing() throws Exception {
         NpmRegistry npm = new NpmRegistry("http://127.0.0.1:1");
         Dependencies.Mapping m = npm.map(List.of(dep("a", "1", false), dep("b", "2", true)));

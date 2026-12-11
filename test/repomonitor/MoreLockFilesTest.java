@@ -1,6 +1,10 @@
 package repomonitor;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import java.util.List;
 import java.util.Map;
@@ -440,5 +444,47 @@ class MoreLockFilesTest {
         LockFiles.Lock lock = LockFiles.uv(UV, List.of(dep("mine", "", false)));
         assertEquals(Map.of(), lock.direct());
         assertEquals(List.of(locked("six", "1.16.0", List.of("mine"), false)), lock.transitive());
+    }
+
+    @Test
+    void readFindsPnpmInWorkspaceRoot(@TempDir Path dir) throws Exception {
+        Path web = Files.createDirectories(dir.resolve("packages").resolve("web"));
+        Files.writeString(web.resolve("package.json"), "{\"dependencies\": {\"lodash\": \"^4.17.0\"}}");
+        Files.writeString(dir.resolve("pnpm-lock.yaml"), PNPM9);
+        LockFiles.Lock lock = Dependencies.read(web.resolve("package.json")).lock();
+        assertEquals("pnpm-lock.yaml", lock.file());
+        assertEquals(Map.of("lodash", "4.17.21"), lock.direct());
+    }
+
+    @Test
+    void readFindsYarnLock(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("package.json"), "{\"dependencies\": {\"express\": \"^4.18.0\"}}");
+        Files.writeString(dir.resolve("yarn.lock"), YARN1);
+        assertEquals(Map.of("express", "4.18.2"), Dependencies.read(dir.resolve("package.json")).lock().direct());
+    }
+
+    @Test
+    void packageLockWinsOverYarn(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("package.json"), "{\"dependencies\": {\"express\": \"^4.18.0\"}}");
+        Files.writeString(dir.resolve("yarn.lock"), YARN1);
+        Files.writeString(dir.resolve("package-lock.json"), LockFilesTest.EXPRESS);
+        assertEquals("package-lock.json", Dependencies.read(dir.resolve("package.json")).lock().file());
+    }
+
+    @Test
+    void readFindsUvLockAbove(@TempDir Path dir) throws Exception {
+        Path member = Files.createDirectories(dir.resolve("libs").resolve("core"));
+        Files.writeString(member.resolve("pyproject.toml"), "[project]\nname = \"core\"\ndependencies = [\"anyio>=4\"]\n");
+        Files.writeString(dir.resolve("uv.lock"), UV);
+        LockFiles.Lock lock = Dependencies.read(member.resolve("pyproject.toml")).lock();
+        assertEquals("uv.lock", lock.file());
+        assertEquals(Map.of("anyio", "4.6.0"), lock.direct());
+    }
+
+    @Test
+    void poetryProjectIgnoresUvLock(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("pyproject.toml"), "[tool.poetry]\nname = \"x\"\n\n[tool.poetry.dependencies]\nanyio = \"^4\"\n");
+        Files.writeString(dir.resolve("uv.lock"), UV);
+        assertNull(Dependencies.read(dir.resolve("pyproject.toml")).lock());
     }
 }

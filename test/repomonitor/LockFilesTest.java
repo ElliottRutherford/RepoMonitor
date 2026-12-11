@@ -133,10 +133,11 @@ class LockFilesTest {
     }
 
     @Test
-    void readNotesYarn(@TempDir Path dir) throws Exception {
+    void readEmptyYarnLockIsANote(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("package.json"), "{\"dependencies\": {\"express\": \"^4.18.0\"}}");
         Files.writeString(dir.resolve("yarn.lock"), "# yarn\n");
-        assertEquals("yarn.lock isn't read yet; versions from package.json", Dependencies.read(dir.resolve("package.json")).lock().note());
+        assertEquals("yarn.lock couldn't be read (it lists no packages); versions from package.json",
+                Dependencies.read(dir.resolve("package.json")).lock().note());
     }
 
     @Test
@@ -385,10 +386,11 @@ class LockFilesTest {
     }
 
     @Test
-    void readNotesUvLock(@TempDir Path dir) throws Exception {
+    void readEmptyUvLockIsANote(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("pyproject.toml"), "[project]\nname = \"x\"\ndependencies = [\"requests>=2\"]\n");
         Files.writeString(dir.resolve("uv.lock"), "version = 1\n");
-        assertEquals("uv.lock isn't read yet; versions from pyproject.toml", Dependencies.read(dir.resolve("pyproject.toml")).lock().note());
+        assertEquals("uv.lock couldn't be read (it has no [[package]] entries); versions from pyproject.toml",
+                Dependencies.read(dir.resolve("pyproject.toml")).lock().note());
     }
 
     @Test
