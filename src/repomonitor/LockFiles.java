@@ -303,6 +303,101 @@ final class LockFiles {
         return root;
     }
 
+    // ---------- yarn ----------
+
+    static Lock yarn(String text, List<Dependencies.Dependency> direct) {
+        boolean berry = text.lines().anyMatch(l -> l.equals("__metadata:"));   // Yarn 2+: YAML, keys like "name@npm:^1.0.0"
+        Map<String, String> idOf = new LinkedHashMap<>();   // every "name@range" key to its entry's id (the first key)
+        Map<String, Node> nodes = new LinkedHashMap<>();
+        Map<String, List<String[]>> edges = new LinkedHashMap<>();   // id to {name, range} pairs
+        if (berry) {
+            yaml(text).forEach((key, value) -> {
+                if (key.equals("__metadata") || !(value instanceof Map<?, ?> e)) return;
+                List<String> keys = List.of(key.split(",\\s*"));
+                String id = keys.get(0);
+                keys.forEach(k -> idOf.put(k, id));
+                String resolution = String.valueOf(e.get("resolution"));
+                int npm = resolution.lastIndexOf("@npm:");
+                String name = npm > 0 ? resolution.substring(0, npm) : yarnName(id);
+                nodes.put(id, new Node(name, npm > 0 ? resolution.substring(npm + 5) : "", new ArrayList<>()));
+                List<String[]> out = new ArrayList<>();
+                for (String section : List.of("dependencies", "optionalDependencies")) {
+                    if (e.get(section) instanceof Map<?, ?> deps) deps.forEach((n, r) -> out.add(new String[]{n.toString(), r.toString()}));
+                }
+                edges.put(id, out);
+            });
+        } else {
+            String id = null;
+            String section = "";
+            String resolved = "";
+            for (String raw : text.split("\\R")) {
+                String line = raw.stripTrailing();
+                String t = line.strip();
+                if (t.isEmpty() || t.startsWith("#")) continue;
+                int indent = line.length() - line.stripLeading().length();
+                if (indent == 0) {
+                    if (!t.endsWith(":")) throw new IllegalArgumentException("unexpected line \"" + (t.length() > 40 ? t.substring(0, 40) : t) + "\"");
+                    List<String> keys = new ArrayList<>();
+                    for (String k : t.substring(0, t.length() - 1).split(",\\s*")) keys.add(unquote(k.strip()));
+                    id = keys.get(0);
+                    for (String k : keys) idOf.put(k, id);
+                    nodes.put(id, new Node(yarnName(id), "", new ArrayList<>()));
+                    edges.put(id, new ArrayList<>());
+                    section = "";
+                    resolved = "";
+                } else if (id != null && indent == 2) {
+                    section = t.endsWith(":") ? t.substring(0, t.length() - 1) : "";
+                    if (t.startsWith("resolved ")) resolved = unquote(t.substring(9).strip());
+                    if (t.startsWith("version ")) {
+                        String version = unquote(t.substring(8).strip());
+                        String range = id.substring(id.indexOf('@', 1) + 1);
+                        boolean registry = !range.matches("(file|link|git|github|http|https|workspace|portal|patch)[:+].*")
+                                && (resolved.isEmpty() || resolved.startsWith("http"));
+                        nodes.put(id, new Node(nodes.get(id).name(), registry ? version : "", nodes.get(id).deps()));
+                    }
+                } else if (id != null && indent == 4 && (section.equals("dependencies") || section.equals("optionalDependencies"))) {
+                    String name = t.startsWith("\"") ? t.substring(1, t.indexOf('"', 1)) : t.split("\\s+")[0];
+                    String range = unquote(t.substring(t.startsWith("\"") ? t.indexOf('"', 1) + 1 : name.length()).strip());
+                    edges.get(id).add(new String[]{name, range});
+                }
+            }
+            // "resolved" can come after "version": a git or file source found late still mustn't be checked
+            for (Map.Entry<String, Node> n : new ArrayList<>(nodes.entrySet())) {
+                if (!n.getValue().version().matches("\\d.*")) nodes.put(n.getKey(), new Node(n.getValue().name(), "", n.getValue().deps()));
+            }
+        }
+        if (nodes.isEmpty()) return Lock.problem("yarn.lock", couldNot("yarn.lock", "it lists no packages", "package.json"));
+        edges.forEach((id, list) -> {
+            for (String[] e : list) {
+                String to = idOf.get(yarnKey(e[0], e[1], berry));
+                if (to != null) nodes.get(id).deps().add(to);
+            }
+        });
+        Map<String, String> ids = new LinkedHashMap<>();
+        for (Dependencies.Dependency d : direct) {
+            String id = idOf.get(yarnKey(d.name(), d.spec(), berry));
+            if (id != null) ids.put(d.name(), id);
+        }
+        return npmStyle("yarn.lock", nodes, direct, ids);
+    }
+
+    /** The key a dependency's range is filed under: "name@range", or in Yarn 2+ "name@npm:range" when it has no protocol. */
+    private static String yarnKey(String name, String range, boolean berry) {
+        return name + "@" + (berry && !range.contains(":") ? "npm:" + range : range);
+    }
+
+    /** The package a yarn key names: "@s/n@^1" is @s/n; an alias "sw@npm:string-width@^4" is string-width. */
+    private static String yarnName(String key) {
+        int at = key.indexOf('@', 1);
+        String range = key.substring(at + 1);
+        if (range.startsWith("npm:") && range.lastIndexOf('@') > 4) return range.substring(4, range.lastIndexOf('@'));
+        return key.substring(0, at);
+    }
+
+    private static String unquote(String s) {
+        return s.length() > 1 && s.startsWith("\"") && s.endsWith("\"") ? s.substring(1, s.length() - 1) : s;
+    }
+
     // ---------- Cargo ----------
 
     /** The [package] name in a Cargo.toml, or "" (a virtual workspace manifest has none). */
