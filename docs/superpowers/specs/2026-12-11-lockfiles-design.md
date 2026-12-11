@@ -79,3 +79,20 @@ findings a team acts on, and today they need `npm audit` or similar on top.
 ## Left to the builder
 Where the readers live and how the parsed lock data joins `Parsed`/`Mapping`; how "via" is computed per format; the
 exact CLI layout; test fixtures (small hand-written lock files, plus one real lock file per format for a sanity run).
+
+## Settled after the builder check (Claude's calls, from the goals and anti-goals above)
+- **Only what this manifest installs.** Transitive packages are those reachable from this manifest's direct
+  dependencies through the lock file's graph; entries nothing reaches (another workspace member's crates, leftovers)
+  are left out, so nothing is flagged that the project doesn't install. The "N more packages" count is that reachable
+  set. pubspec.lock and Pipfile.lock have no graph and belong to one project, so every registry entry in them counts.
+- **Which copy is the direct dependency's.** npm: the top-level `node_modules/<name>` entry. Cargo: the version the
+  root package's own entry lists (the `[[package]]` without `source` whose name is the manifest's `[package] name`), or
+  the only version when there is one. Composer, Ruby, Poetry, Pipfile, pubspec: one version per name. Other copies of
+  the same name that are reachable are checked as transitive packages, under the name and their own version.
+- **The lock wins over the manifest.** If the manifest pins 4.17.15 and the lock says 4.17.21, the check uses
+  4.17.21 ("locked"): the lock is what is installed.
+- **Not saved, no new exit codes.** Transitive findings are not stored in History (the desktop shows them in the load
+  dialog, which now also opens when there are findings, not only when something is unmapped). `--fail-on` and
+  `--deps-baseline` are unchanged: transitive packages are never "new" dependencies.
+- **poetry.lock only for Poetry projects:** read when pyproject.toml has a `[tool.poetry]` section; otherwise any
+  poetry.lock beside it is ignored.
