@@ -612,8 +612,9 @@ class MoreLockFilesTest {
 
     @Test
     void yarnResolutionsFallback() {
-        assertEquals(Map.of("ms", "2.1.2"), LockFiles.yarn(BERRY, List.of(dep("ms", "^2.0.0", false))).direct());
-        assertEquals(Map.of("left-pad", "1.3.0"), LockFiles.yarn(YARN1, List.of(dep("left-pad", "^1.0.0", false))).direct());
+        assertEquals(Map.of("ms", "2.1.2"), LockFiles.yarn(BERRY, List.of(dep("ms", "^2.0.0", false)), java.util.Set.of("ms")).direct());
+        assertEquals(Map.of("left-pad", "1.3.0"),
+                LockFiles.yarn(YARN1, List.of(dep("left-pad", "^1.0.0", false)), java.util.Set.of("**/left-pad")).direct());
     }
 
     @Test
@@ -667,5 +668,20 @@ class MoreLockFilesTest {
                 """;
         LockFiles.Lock lock = LockFiles.uv(text, List.of(dep("core", "", false)));
         assertEquals(List.of(locked("six", "1.16.0", List.of("core"), false)), lock.transitive());
+    }
+
+    @Test
+    void yarnNoFallbackWithoutResolutions() {
+        // a sibling workspace at ^5 isn't in a classic yarn.lock; the registry debug entry is another package's
+        assertEquals(Map.of(), LockFiles.yarn(YARN1, List.of(dep("debug", "^5.0.0", false))).direct());
+    }
+
+    @Test
+    void readYarnResolutionsFromLockFolder(@TempDir Path dir) throws Exception {
+        Path a = Files.createDirectories(dir.resolve("packages").resolve("a"));
+        Files.writeString(a.resolve("package.json"), "{\"dependencies\": {\"ms\": \"^2.0.0\"}}");
+        Files.writeString(dir.resolve("package.json"), "{\"workspaces\": [\"packages/*\"], \"resolutions\": {\"ms\": \"2.1.2\"}}");
+        Files.writeString(dir.resolve("yarn.lock"), BERRY);
+        assertEquals(Map.of("ms", "2.1.2"), Dependencies.read(a.resolve("package.json")).lock().direct());
     }
 }

@@ -51,7 +51,8 @@ final class LockFiles {
                     }
                     Path yarn = at.resolve("yarn.lock");
                     if (Files.isRegularFile(yarn) && (up == 0 || declaresWorkspace(at, "yarn.lock"))) {
-                        return read(yarn, name, text -> yarn(text, parsed.deps()));
+                        java.util.Set<String> resolved = resolutions(at);
+                        return read(yarn, name, text -> yarn(text, parsed.deps(), resolved));
                     }
                 }
                 return null;
@@ -118,6 +119,20 @@ final class LockFiles {
             return Lock.problem(file, couldNot(file, why.replace("error: ", "").replaceAll("[.\\s]+$", ""), manifest));
         }
         return read(file, manifest, reader, text);
+    }
+
+    /** The keys of folder's package.json "resolutions"; none when it has none or can't be read. */
+    private static java.util.Set<String> resolutions(Path folder) {
+        try {
+            if (Json.at(Json.parse(Files.readString(folder.resolve("package.json"), StandardCharsets.UTF_8)), "resolutions") instanceof Map<?, ?> r) {
+                java.util.Set<String> keys = new java.util.HashSet<>();
+                r.keySet().forEach(k -> keys.add(k.toString()));
+                return keys;
+            }
+        } catch (IOException | RuntimeException e) {
+            // no resolutions we can read: no fallback
+        }
+        return java.util.Set.of();
     }
 
     /** Whether folder sets up a workspace, so its lock file also covers the projects below it. */
@@ -365,6 +380,11 @@ final class LockFiles {
     // ---------- yarn ----------
 
     static Lock yarn(String text, List<Dependencies.Dependency> direct) {
+        return yarn(text, direct, java.util.Set.of());
+    }
+
+    // forcedNames: the keys of the root package.json's "resolutions", such as "ms", "a/ms" or a glob ending in "/ms"
+    static Lock yarn(String text, List<Dependencies.Dependency> direct, java.util.Set<String> forcedNames) {
         boolean berry = text.lines().anyMatch(l -> l.equals("__metadata:"));   // Yarn 2+: YAML, keys like "name@npm:^1.0.0"
         Map<String, String> idOf = new LinkedHashMap<>();   // every "name@range" key to its entry's id (the first key)
         Map<String, Node> nodes = new LinkedHashMap<>();
@@ -432,8 +452,10 @@ final class LockFiles {
         Map<String, String> ids = new LinkedHashMap<>();
         for (Dependencies.Dependency d : direct) {
             String id = idOf.get(yarnKey(d.name(), d.spec(), berry));
-            // filed under another range (package.json "resolutions"): the lock's only entry for the package, if there is one
-            if (id == null) id = onlyOne(new ArrayList<>(nodes.keySet()), k -> nodes.get(k).name().equals(d.name()));
+            // filed under the range "resolutions" forces: the lock's only entry for the package. Only then: a classic
+            // yarn.lock leaves out sibling workspaces, so another package's registry entry of the same name isn't ours
+            boolean forced = forcedNames.stream().anyMatch(k -> k.equals(d.name()) || k.endsWith("/" + d.name()));
+            if (id == null && forced) id = onlyOne(new ArrayList<>(nodes.keySet()), k -> nodes.get(k).name().equals(d.name()));
             if (id != null) ids.put(d.name(), id);
         }
         return npmStyle("yarn.lock", nodes, direct, ids);
